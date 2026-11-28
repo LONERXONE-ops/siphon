@@ -81,9 +81,11 @@ fun LibraryScreen(
     val items by viewModel.completedDownloads.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
     val selectedFilter by viewModel.selectedFilter.collectAsState()
+    val selectedSort by viewModel.selectedSort.collectAsState()
     val context = LocalContext.current
 
     var pendingDelete by remember { mutableStateOf<DownloadItem?>(null) }
+    var sortMenuOpen by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
@@ -103,19 +105,67 @@ fun LibraryScreen(
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Bottom
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "Library",
-                            fontSize = 26.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = TextPrimary
-                        )
-                        Text(
-                            text = "${items.size} files  •  ${formatFileSize(items.sumOf { maxOf(it.totalBytes, it.bytesDownloaded) })}",
-                            fontSize = 12.sp,
-                            color = TextSecondary
-                        )
+                        Column {
+                            Text(
+                                text = "Library",
+                                fontSize = 26.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = "${items.size} files  •  ${formatFileSize(items.sumOf { maxOf(it.totalBytes, it.bytesDownloaded) })}",
+                                fontSize = 12.sp,
+                                color = TextSecondary
+                            )
+                        }
+
+                        Box {
+                            val sortLabel = when (selectedSort) {
+                                LibrarySort.DATE_DESC -> "Newest"
+                                LibrarySort.SIZE_DESC -> "Largest"
+                                LibrarySort.NAME_ASC -> "Name"
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(DarkSurface)
+                                    .border(1.dp, DarkBorder, RoundedCornerShape(16.dp))
+                                    .clickable { sortMenuOpen = true }
+                                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                            ) {
+                                Text(
+                                    text = "$sortLabel ▾",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = TextPrimary
+                                )
+                            }
+                            DropdownMenu(expanded = sortMenuOpen, onDismissRequest = { sortMenuOpen = false }) {
+                                DropdownMenuItem(
+                                    text = { Text("Newest first") },
+                                    onClick = {
+                                        sortMenuOpen = false
+                                        viewModel.setSort(LibrarySort.DATE_DESC)
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Largest first") },
+                                    onClick = {
+                                        sortMenuOpen = false
+                                        viewModel.setSort(LibrarySort.SIZE_DESC)
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Name (A–Z)") },
+                                    onClick = {
+                                        sortMenuOpen = false
+                                        viewModel.setSort(LibrarySort.NAME_ASC)
+                                    }
+                                )
+                            }
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(16.dp))

@@ -162,7 +162,7 @@ fun HomeScreen(
                             )
                         }
                     }
-                    NetworkPill(isWifi = networkState.isWifi)
+                    NetworkPill(isWifi = networkState.isWifi, ssid = networkState.ssid)
                 }
 
                 Spacer(modifier = Modifier.height(22.dp))
@@ -240,7 +240,30 @@ fun HomeScreen(
                 }
 
                 Spacer(modifier = Modifier.height(28.dp))
-                SectionHeader(title = "Downloading", count = activeDownloads.size)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SectionHeader(title = "Downloading", count = activeDownloads.size)
+                    if (activeDownloads.any { it.status == com.lonerxone.siphon.data.db.entity.DownloadStatus.DOWNLOADING }) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(DarkSurface)
+                                .border(1.dp, DarkBorder, RoundedCornerShape(14.dp))
+                                .clickable { viewModel.pauseAllActive() }
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = "Pause all",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = TextSecondary
+                            )
+                        }
+                    }
+                }
                 Spacer(modifier = Modifier.height(12.dp))
             }
 
@@ -317,7 +340,12 @@ fun HomeScreen(
 }
 
 @Composable
-private fun NetworkPill(isWifi: Boolean) {
+private fun NetworkPill(isWifi: Boolean, ssid: String? = null) {
+    val label = when {
+        isWifi && !ssid.isNullOrBlank() -> ssid.take(14)
+        isWifi -> "Wi-Fi"
+        else -> "Mobile data"
+    }
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(20.dp))
@@ -329,10 +357,12 @@ private fun NetworkPill(isWifi: Boolean) {
         NetworkIndicator(isWifi = isWifi, iconSize = 18.dp)
         Spacer(modifier = Modifier.width(8.dp))
         Text(
-            text = if (isWifi) "Wi-Fi" else "Mobile data",
+            text = label,
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
-            color = TextPrimary
+            color = TextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

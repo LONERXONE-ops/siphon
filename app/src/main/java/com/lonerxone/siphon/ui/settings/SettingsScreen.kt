@@ -9,6 +9,9 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +24,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BatteryAlert
 import androidx.compose.material.icons.filled.Check
@@ -29,6 +34,7 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SdCard
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -46,6 +52,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -55,17 +62,20 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.lonerxone.siphon.ui.components.BrandMark
 import com.lonerxone.siphon.ui.components.ExpandableCard
 import com.lonerxone.siphon.ui.components.SiphonSecondaryButton
+import com.lonerxone.siphon.ui.components.formatFileSize
 import com.lonerxone.siphon.ui.theme.AccentError
 import com.lonerxone.siphon.ui.theme.AccentSuccess
 import com.lonerxone.siphon.ui.theme.AccentWarning
 import com.lonerxone.siphon.ui.theme.DarkBackground
 import com.lonerxone.siphon.ui.theme.DarkBorder
 import com.lonerxone.siphon.ui.theme.DarkElevated
+import com.lonerxone.siphon.ui.theme.OnAccent
 import com.lonerxone.siphon.ui.theme.PrimaryGradientEnd
 import com.lonerxone.siphon.ui.theme.PrimaryGradientStart
 import com.lonerxone.siphon.ui.theme.TextMuted
 import com.lonerxone.siphon.ui.theme.TextPrimary
 import com.lonerxone.siphon.ui.theme.TextSecondary
+import com.lonerxone.siphon.ui.waitlist.WaitlistRulesSheet
 import com.yausername.youtubedl_android.YoutubeDL
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -89,7 +99,12 @@ fun SettingsScreen(
     val prefs by viewModel.userPreferences.collectAsState()
     val prefsLoaded by viewModel.preferencesLoaded.collectAsState()
     val engineState by viewModel.engineUpdateState.collectAsState()
+    val rules by viewModel.rules.collectAsState()
+    val savedNetworks by viewModel.savedNetworks.collectAsState()
+    val networkState by viewModel.networkState.collectAsState()
     val context = LocalContext.current
+
+    var showRulesSheet by remember { mutableStateOf(false) }
 
     val folderPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
@@ -116,6 +131,8 @@ fun SettingsScreen(
     val savedUri = prefs.sdFolderUri
     val usingPhoneStorage = savedUri == null || Uri.parse(savedUri).scheme == "siphon"
     val sdMounted = remember(savedUri) { viewModel.isSdCardMounted }
+    val sdFree = remember(savedUri) { viewModel.sdCardFreeBytes }
+    val phoneFree = remember(savedUri) { viewModel.phoneFreeBytes }
 
     // A quick check with no file access, so the answer never flips back and forth
     val folderReady = remember(savedUri) {
@@ -196,13 +213,24 @@ fun SettingsScreen(
                     statusColor = locationStatusColor
                 ) {
                     Text(text = locationDetail, fontSize = 12.sp, color = TextSecondary)
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    val spaceSummary = buildString {
+                        if (sdMounted && sdFree != null) {
+                            append("microSD free: ${formatFileSize(sdFree)}")
+                            append("  •  ")
+                        }
+                        append("Phone free: ${formatFileSize(phoneFree)}")
+                    }
+                    Text(text = spaceSummary, fontSize = 11.sp, color = TextMuted)
+
                     Spacer(modifier = Modifier.height(14.dp))
 
                     SiphonSecondaryButton(
-                        text = if (sdMounted) "Choose SD card or folder" else "Choose a folder",
+                        text = if (sdMounted) "Choose microSD card folder" else "Choose a folder",
                         onClick = { folderPickerLauncher.launch(null) },
                         modifier = Modifier.fillMaxWidth(),
-                        icon = { Icon(Icons.Default.Folder, contentDescription = null, tint = TextPrimary) }
+                        icon = { Icon(if (sdMounted) Icons.Default.SdCard else Icons.Default.Folder, contentDescription = null, tint = TextPrimary) }
                     )
 
                     if (prefsLoaded && !usingPhoneStorage) {
@@ -212,6 +240,18 @@ fun SettingsScreen(
                             onClick = { viewModel.setSdFolderUri(Uri.parse("siphon://phone")) },
                             modifier = Modifier.fillMaxWidth()
                         )
+                    }
+
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Text("Folder organization", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = TextPrimary)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SettingChip("By site", prefs.subfolderOrganizeMode == "BY_SITE") { viewModel.setOrganizeMode("BY_SITE") }
+                        SettingChip("By type", prefs.subfolderOrganizeMode == "BY_TYPE") { viewModel.setOrganizeMode("BY_TYPE") }
+                        SettingChip("Flat folder", prefs.subfolderOrganizeMode == "FLAT") { viewModel.setOrganizeMode("FLAT") }
                     }
                 }
 
@@ -257,14 +297,24 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(14.dp))
 
                 // ---------------- Network and waitlist
+                val defaultRuleName = prefs.defaultWaitlistRuleId?.let { id -> rules.firstOrNull { it.id == id }?.name } ?: "Any Wi-Fi"
                 ExpandableCard(
                     title = "Network and waitlist",
                     icon = Icons.Default.Wifi,
                     iconTint = TextPrimary,
                     initiallyExpanded = false,
-                    status = "${prefs.concurrencyLimit} at a time" + if (prefs.allowMeteredWifi) ", hotspots allowed" else "",
+                    status = "$defaultRuleName • ${prefs.concurrencyLimit} at a time",
                     statusColor = TextSecondary
                 ) {
+                    SiphonSecondaryButton(
+                        text = "Manage waitlist rules & Wi-Fi networks",
+                        onClick = { showRulesSheet = true },
+                        modifier = Modifier.fillMaxWidth(),
+                        icon = { Icon(Icons.Default.Tune, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(16.dp)) }
+                    )
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -306,6 +356,36 @@ fun SettingsScreen(
                             inactiveTrackColor = DarkElevated
                         )
                     )
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    Text("Speed limit", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = TextPrimary)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SettingChip("Unlimited", prefs.speedLimitKbps == 0L) { viewModel.setSpeedLimit(0L) }
+                        SettingChip("1 MB/s", prefs.speedLimitKbps == 1024L) { viewModel.setSpeedLimit(1024L) }
+                        SettingChip("2 MB/s", prefs.speedLimitKbps == 2048L) { viewModel.setSpeedLimit(2048L) }
+                        SettingChip("5 MB/s", prefs.speedLimitKbps == 5120L) { viewModel.setSpeedLimit(5120L) }
+                        SettingChip("10 MB/s", prefs.speedLimitKbps == 10240L) { viewModel.setSpeedLimit(10240L) }
+                    }
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    Text("Auto-allow small files on mobile data", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = TextPrimary)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SettingChip("Always ask", prefs.autoAllowMobileDataMb == null) { viewModel.setAutoAllowMobileMb(null) }
+                        SettingChip("≤ 10 MB", prefs.autoAllowMobileDataMb == 10L) { viewModel.setAutoAllowMobileMb(10L) }
+                        SettingChip("≤ 25 MB", prefs.autoAllowMobileDataMb == 25L) { viewModel.setAutoAllowMobileMb(25L) }
+                        SettingChip("≤ 50 MB", prefs.autoAllowMobileDataMb == 50L) { viewModel.setAutoAllowMobileMb(50L) }
+                        SettingChip("≤ 100 MB", prefs.autoAllowMobileDataMb == 100L) { viewModel.setAutoAllowMobileMb(100L) }
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
@@ -455,6 +535,45 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(24.dp))
             }
         }
+
+        if (showRulesSheet) {
+            WaitlistRulesSheet(
+                rules = rules,
+                savedNetworks = savedNetworks,
+                defaultRuleId = prefs.defaultWaitlistRuleId,
+                networkState = networkState,
+                onDismiss = { showRulesSheet = false },
+                onSetDefaultRule = { viewModel.setDefaultRule(it) },
+                onSaveRule = { viewModel.saveRule(it) },
+                onDeleteRule = { viewModel.deleteRule(it) },
+                onAddNetwork = { ssid, label -> viewModel.addSavedNetwork(ssid, label) },
+                onDeleteNetwork = { viewModel.deleteSavedNetwork(it) },
+                onRefreshNetwork = { viewModel.refreshNetwork() }
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (selected) PrimaryGradientStart else DarkElevated)
+            .border(1.dp, if (selected) PrimaryGradientStart else DarkBorder, RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    ) {
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = if (selected) OnAccent else TextSecondary
+        )
     }
 }
 

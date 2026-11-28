@@ -59,8 +59,8 @@ fun ActiveDownloadCard(
     val isRunning = item.status == DownloadStatus.DOWNLOADING
 
     val stateText = when (item.status) {
-        DownloadStatus.PAUSED_BY_USER -> "Paused"
-        DownloadStatus.PAUSED_NO_WIFI -> "Waiting for Wi-Fi"
+        DownloadStatus.PAUSED_BY_USER -> "Paused by you"
+        DownloadStatus.PAUSED_NO_WIFI -> item.errorMessage?.takeIf { it.isNotBlank() } ?: "Waiting for Wi-Fi"
         DownloadStatus.PAUSED_NO_STORAGE -> "Storage not available"
         DownloadStatus.MOVING -> "Saving file..."
         DownloadStatus.DOWNLOADING -> "Downloading"
