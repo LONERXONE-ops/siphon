@@ -60,6 +60,7 @@ import androidx.compose.ui.zIndex
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.lonerxone.siphon.ui.browser.BrowserScreen
 import com.lonerxone.siphon.ui.components.LinkOmnibox
+import com.lonerxone.siphon.ui.components.SiphonSecondaryButton
 import com.lonerxone.siphon.ui.components.pressable
 import com.lonerxone.siphon.ui.home.HomeScreen
 import com.lonerxone.siphon.ui.home.HomeViewModel
@@ -96,6 +97,9 @@ fun SiphonNavHost(sharedUrl: String? = null) {
     val homeVm: HomeViewModel = hiltViewModel()
     val addSheetState by homeVm.addSheetState.collectAsState()
     val activeDownloads by homeVm.activeDownloads.collectAsState()
+    val waitlistCount by homeVm.waitlistCount.collectAsState()
+    val waitlistRules by homeVm.waitlistRules.collectAsState()
+    val defaultRuleId by homeVm.defaultWaitlistRuleId.collectAsState()
     val focusManager = LocalFocusManager.current
 
     val screens = listOf(
@@ -137,6 +141,7 @@ fun SiphonNavHost(sharedUrl: String? = null) {
                 screens = screens,
                 selectedRoute = current,
                 homeBadge = activeDownloads.size,
+                waitlistBadge = waitlistCount,
                 onSelect = { select(it.route) },
                 onAdd = { showQuickAdd = true }
             )
@@ -189,6 +194,11 @@ fun SiphonNavHost(sharedUrl: String? = null) {
             onSubmit = { url ->
                 showQuickAdd = false
                 homeVm.fetchLinkInfo(url)
+            },
+            onParkLater = { url ->
+                showQuickAdd = false
+                homeVm.quickParkUrl(url, defaultRuleId)
+                select(Screen.Waitlist.route)
             }
         )
     }
@@ -196,11 +206,13 @@ fun SiphonNavHost(sharedUrl: String? = null) {
     // one sheet for the whole app, so it never appears twice
     AddLinkBottomSheet(
         uiState = addSheetState,
+        waitlistRules = waitlistRules,
+        defaultRuleId = defaultRuleId,
         onDismiss = { homeVm.dismissSheet() },
         onDownloadNow = { meta, formatId, label -> homeVm.onDownloadNowClicked(meta, formatId, label) },
-        onDownloadLater = { meta, formatId, label -> homeVm.downloadLater(meta, formatId, label) },
+        onDownloadLater = { meta, formatId, label, ruleId -> homeVm.downloadLater(meta, formatId, label, ruleId) },
         onConfirmMobileData = { meta, formatId -> homeVm.confirmMobileDataDownload(meta, formatId) },
-        onDownloadSelected = { meta, ids, later -> homeVm.onDownloadSelected(meta, ids, later) }
+        onDownloadSelected = { meta, ids, later, ruleId -> homeVm.onDownloadSelected(meta, ids, later, ruleId) }
     )
 }
 
@@ -209,6 +221,7 @@ private fun FloatingDock(
     screens: List<Screen>,
     selectedRoute: String,
     homeBadge: Int,
+    waitlistBadge: Int,
     onSelect: (Screen) -> Unit,
     onAdd: () -> Unit
 ) {
@@ -237,7 +250,11 @@ private fun FloatingDock(
                 DockItem(
                     screen = screen,
                     selected = screen.route == selectedRoute,
-                    badge = if (screen == Screen.Home) homeBadge else 0,
+                    badge = when (screen) {
+                        Screen.Home -> homeBadge
+                        Screen.Waitlist -> waitlistBadge
+                        else -> 0
+                    },
                     onClick = { onSelect(screen) }
                 )
             }
@@ -331,7 +348,8 @@ private fun DockItem(
 @Composable
 private fun QuickAddSheet(
     onDismiss: () -> Unit,
-    onSubmit: (String) -> Unit
+    onSubmit: (String) -> Unit,
+    onParkLater: (String) -> Unit
 ) {
     val context = LocalContext.current
     var url by remember { mutableStateOf("") }
@@ -355,7 +373,7 @@ private fun QuickAddSheet(
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Paste a link. SIPHON finds the video, audio or images.",
+                text = "Inspect to choose quality, or park straight to your Wi-Fi waitlist.",
                 fontSize = 12.sp,
                 color = TextSecondary
             )
@@ -372,6 +390,17 @@ private fun QuickAddSheet(
                 onInspect = {
                     if (url.isNotBlank()) onSubmit(url.trim())
                 }
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            SiphonSecondaryButton(
+                text = "Park to waitlist (auto-start on Wi-Fi)",
+                enabled = url.isNotBlank(),
+                onClick = {
+                    if (url.isNotBlank()) onParkLater(url.trim())
+                },
+                modifier = Modifier.fillMaxWidth()
             )
         }
     }

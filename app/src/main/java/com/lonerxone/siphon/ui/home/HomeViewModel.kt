@@ -3,8 +3,10 @@ package com.lonerxone.siphon.ui.home
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lonerxone.siphon.data.datastore.UserPreferencesRepository
+import com.lonerxone.siphon.data.db.dao.WaitlistRuleDao
 import com.lonerxone.siphon.data.db.entity.DownloadItem
 import com.lonerxone.siphon.data.db.entity.DownloadStatus
+import com.lonerxone.siphon.data.db.entity.WaitlistRule
 import com.lonerxone.siphon.data.engine.RequestHeaderRegistry
 import com.lonerxone.siphon.data.engine.model.MediaFormat
 import com.lonerxone.siphon.data.engine.model.MediaMetadata
@@ -38,8 +40,20 @@ class HomeViewModel @Inject constructor(
     private val repository: DownloadRepository,
     private val networkMonitor: NetworkMonitor,
     private val preferencesRepository: UserPreferencesRepository,
-    private val updateManager: UpdateManager
+    private val updateManager: UpdateManager,
+    private val waitlistRuleDao: WaitlistRuleDao
 ) : ViewModel() {
+
+    val waitlistRules: StateFlow<List<WaitlistRule>> = waitlistRuleDao.getAllRules()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val defaultWaitlistRuleId: StateFlow<String?> = preferencesRepository.userPreferencesFlow
+        .map { it.defaultWaitlistRuleId }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    val waitlistCount: StateFlow<Int> = repository.waitlistDownloads
+        .map { list -> list.count { !(it.progress > 0f && it.status != DownloadStatus.WAITING) } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     val activeDownloads: StateFlow<List<DownloadItem>> = combine(
         repository.activeDownloads,
@@ -116,11 +130,11 @@ class HomeViewModel @Inject constructor(
     }
 
     /** Images and videos picked from a page scan. [later] puts them on the waitlist. */
-    fun onDownloadSelected(metadata: MediaMetadata, ids: List<String>, later: Boolean) {
+    fun onDownloadSelected(metadata: MediaMetadata, ids: List<String>, later: Boolean, ruleId: String? = null) {
         if (ids.isEmpty()) return
         viewModelScope.launch {
             if (later) {
-                queueSelected(metadata, ids, later = true, mobileApproved = false)
+                queueSelected(metadata, ids, later = true, mobileApproved = false, ruleId = ruleId)
                 return@launch
             }
             val net = networkMonitor.getCurrentState()
@@ -131,7 +145,7 @@ class HomeViewModel @Inject constructor(
                     sizeFormatted = "${ids.size} file(s)"
                 )
             } else {
-                queueSelected(metadata, ids, later = false, mobileApproved = false)
+                queueSelected(metadata, ids, later = false, mobileApproved = false, ruleId = ruleId)
             }
         }
     }
@@ -147,10 +161,10 @@ class HomeViewModel @Inject constructor(
         startDownloadNow(metadata, formatId, format?.label, mobileApproved = true)
     }
 
-    fun downloadLater(metadata: MediaMetadata, formatId: String?, formatLabel: String?) {
+    fun downloadLater(metadata: MediaMetadata, formatId: String?, formatLabel: String?, ruleId: String? = null) {
         if (isSelectionId(formatId)) {
             viewModelScope.launch {
-                queueSelected(metadata, formatId!!.split("\n"), later = true, mobileApproved = false)
+                queueSelected(metadata, formatId!!.split("\n"), later = true, mobileApproved = false, ruleId = ruleId)
             }
             return
         }
@@ -160,13 +174,25 @@ class HomeViewModel @Inject constructor(
                     url = metadata.url,
                     metadata = metadata,
                     formatId = formatId,
-                    formatLabel = formatLabel
+                    formatLabel = formatLabel,
+                    ruleId = ruleId
                 )
                 _addSheetState.value = AddSheetUiState.Idle
             } catch (e: Exception) {
                 _addSheetState.value = AddSheetUiState.Error(e.message ?: "Could not add to the waitlist")
             }
         }
+    }
+
+    fun quickParkUrl(url: String, ruleId: String? = null) {
+        if (url.isBlank()) return
+        viewModelScope.launch {
+            repository.addBatchLinks(listOf(url.trim()), ruleId = ruleId)
+        }
+    }
+
+    fun pauseAllActive() {
+        viewModelScope.launch { repository.pauseAll() }
     }
 
     private fun isSelectionId(id: String?): Boolean {
@@ -177,7 +203,8 @@ class HomeViewModel @Inject constructor(
         metadata: MediaMetadata,
         ids: List<String>,
         later: Boolean,
-        mobileApproved: Boolean
+        mobileApproved: Boolean,
+        ruleId: String? = null
     ) {
         var failure: String? = null
         ids.forEachIndexed { index, id ->
@@ -199,7 +226,7 @@ class HomeViewModel @Inject constructor(
             )
 
             val result = if (later) {
-                repository.downloadLater(url = url, metadata = item, formatId = "direct", formatLabel = label)
+                repository.downloadLater(url = url, metadata = item, formatId = "direct", formatLabel = label, ruleId = ruleId)
             } else {
                 repository.downloadNow(
                     url = url,

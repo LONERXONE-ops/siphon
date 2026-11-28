@@ -2,7 +2,11 @@ package com.lonerxone.siphon.ui.waitlist
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.lonerxone.siphon.data.datastore.UserPreferencesRepository
+import com.lonerxone.siphon.data.db.dao.WaitlistRuleDao
 import com.lonerxone.siphon.data.db.entity.DownloadItem
+import com.lonerxone.siphon.data.db.entity.SavedNetwork
+import com.lonerxone.siphon.data.db.entity.WaitlistRule
 import com.lonerxone.siphon.data.network.NetworkMonitor
 import com.lonerxone.siphon.data.network.NetworkState
 import com.lonerxone.siphon.data.repository.DownloadRepository
@@ -33,7 +37,9 @@ data class WaitlistSummary(
 @HiltViewModel
 class WaitlistViewModel @Inject constructor(
     private val repository: DownloadRepository,
-    private val networkMonitor: NetworkMonitor
+    private val networkMonitor: NetworkMonitor,
+    private val waitlistRuleDao: WaitlistRuleDao,
+    private val preferencesRepository: UserPreferencesRepository
 ) : ViewModel() {
 
     val waitlistItems: StateFlow<List<DownloadItem>> = repository.waitlistDownloads
@@ -44,6 +50,16 @@ class WaitlistViewModel @Inject constructor(
 
     val networkState: StateFlow<NetworkState> = networkMonitor.networkState
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), NetworkState())
+
+    val rules: StateFlow<List<WaitlistRule>> = waitlistRuleDao.getAllRules()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val savedNetworks: StateFlow<List<SavedNetwork>> = waitlistRuleDao.getSavedNetworks()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val defaultRuleId: StateFlow<String?> = preferencesRepository.userPreferencesFlow
+        .map { it.defaultWaitlistRuleId }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     val summary: StateFlow<WaitlistSummary> = waitlistItems.map { items ->
         val totalBytes = items.sumOf { it.totalBytes }
@@ -60,7 +76,7 @@ class WaitlistViewModel @Inject constructor(
 
     fun startNow(item: DownloadItem) {
         viewModelScope.launch {
-            repository.resumeDownload(item.id)
+            repository.startNowFromWaitlist(item.id, allowMobileData = true)
         }
     }
 
@@ -76,12 +92,69 @@ class WaitlistViewModel @Inject constructor(
         viewModelScope.launch { repository.cancelDownload(id) }
     }
 
-    fun addBatchLinks(rawText: String) {
-        val urls = rawText.lines().map { it.trim() }.filter { it.startsWith("http://") || it.startsWith("https://") }
+    fun setItemRule(itemId: String, ruleId: String?) {
+        viewModelScope.launch { repository.updateItemRule(itemId, ruleId) }
+    }
+
+    fun moveItem(shownList: List<DownloadItem>, index: Int, delta: Int) {
+        val target = index + delta
+        if (target !in shownList.indices) return
+        val reordered = shownList.toMutableList()
+        val moved = reordered.removeAt(index)
+        reordered.add(target, moved)
+        viewModelScope.launch {
+            repository.reorderWaitlist(reordered.map { it.id })
+        }
+    }
+
+    fun addBatchLinks(rawText: String, ruleId: String? = null) {
+        val urls = rawText.lines()
+            .map { it.trim() }
+            .filter { it.startsWith("http://") || it.startsWith("https://") }
         if (urls.isNotEmpty()) {
             viewModelScope.launch {
-                repository.addBatchLinks(urls)
+                repository.addBatchLinks(urls, ruleId = ruleId)
             }
         }
+    }
+
+    fun saveRule(rule: WaitlistRule) {
+        viewModelScope.launch {
+            waitlistRuleDao.insertRule(rule)
+        }
+    }
+
+    fun deleteRule(id: String) {
+        viewModelScope.launch {
+            if (defaultRuleId.value == id) {
+                preferencesRepository.setDefaultWaitlistRuleId(null)
+            }
+            waitlistRuleDao.deleteRule(id)
+        }
+    }
+
+    fun setDefaultRule(ruleId: String?) {
+        viewModelScope.launch {
+            preferencesRepository.setDefaultWaitlistRuleId(ruleId)
+        }
+    }
+
+    fun addSavedNetwork(ssid: String, label: String) {
+        viewModelScope.launch {
+            val existing = savedNetworks.value.any { it.ssid.equals(ssid.trim(), ignoreCase = true) }
+            if (!existing && ssid.isNotBlank()) {
+                waitlistRuleDao.insertNetwork(SavedNetwork(ssid = ssid.trim(), label = label.trim().ifBlank { ssid.trim() }))
+            }
+        }
+    }
+
+    fun deleteSavedNetwork(id: String) {
+        viewModelScope.launch {
+            waitlistRuleDao.deleteNetwork(id)
+        }
+    }
+
+    fun refreshNetwork() {
+        networkMonitor.refresh()
     }
 }

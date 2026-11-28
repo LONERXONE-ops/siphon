@@ -41,6 +41,8 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
@@ -67,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.lonerxone.siphon.data.db.entity.WaitlistRule
 import com.lonerxone.siphon.data.engine.model.MediaFormat
 import com.lonerxone.siphon.data.engine.model.MediaMetadata
 import com.lonerxone.siphon.ui.components.SiphonPrimaryButton
@@ -87,11 +90,13 @@ import kotlinx.coroutines.delay
 @Composable
 fun AddLinkBottomSheet(
     uiState: AddSheetUiState,
+    waitlistRules: List<WaitlistRule> = emptyList(),
+    defaultRuleId: String? = null,
     onDismiss: () -> Unit,
     onDownloadNow: (MediaMetadata, String?, String?) -> Unit,
-    onDownloadLater: (MediaMetadata, String?, String?) -> Unit,
+    onDownloadLater: (MediaMetadata, String?, String?, String?) -> Unit,
     onConfirmMobileData: (MediaMetadata, String?) -> Unit,
-    onDownloadSelected: (MediaMetadata, List<String>, Boolean) -> Unit
+    onDownloadSelected: (MediaMetadata, List<String>, Boolean, String?) -> Unit
 ) {
     if (uiState is AddSheetUiState.Idle) return
 
@@ -156,11 +161,15 @@ fun AddLinkBottomSheet(
                             if (isSelectionMode) {
                                 SelectionContent(
                                     metadata = metadata,
+                                    waitlistRules = waitlistRules,
+                                    defaultRuleId = defaultRuleId,
                                     onDownloadSelected = onDownloadSelected
                                 )
                             } else {
                                 MetadataContent(
                                     metadata = metadata,
+                                    waitlistRules = waitlistRules,
+                                    defaultRuleId = defaultRuleId,
                                     onDownloadNow = onDownloadNow,
                                     onDownloadLater = onDownloadLater
                                 )
@@ -189,7 +198,7 @@ fun AddLinkBottomSheet(
                                 },
                                 dismissButton = {
                                     TextButton(
-                                        onClick = { onDownloadLater(state.metadata, state.formatId, null) }
+                                        onClick = { onDownloadLater(state.metadata, state.formatId, null, defaultRuleId) }
                                     ) {
                                         Text(text = "Wait for Wi-Fi", color = AccentWarning)
                                     }
@@ -328,12 +337,15 @@ private fun SkeletonBlock(modifier: Modifier) {
 @Composable
 private fun SelectionContent(
     metadata: MediaMetadata,
-    onDownloadSelected: (MediaMetadata, List<String>, Boolean) -> Unit
+    waitlistRules: List<WaitlistRule>,
+    defaultRuleId: String?,
+    onDownloadSelected: (MediaMetadata, List<String>, Boolean, String?) -> Unit
 ) {
     val allIds = metadata.formats.map { it.formatId }
     val selected = remember(metadata.url) {
         mutableStateListOf<String>().apply { allIds.firstOrNull()?.let { add(it) } }
     }
+    var chosenRuleId by remember(metadata.url, defaultRuleId) { mutableStateOf(defaultRuleId) }
 
     Text(
         text = metadata.title,
@@ -448,7 +460,16 @@ private fun SelectionContent(
         }
     }
 
-    Spacer(modifier = Modifier.height(16.dp))
+    Spacer(modifier = Modifier.height(14.dp))
+
+    if (waitlistRules.isNotEmpty()) {
+        RuleSelectorChip(
+            rules = waitlistRules,
+            selectedRuleId = chosenRuleId,
+            onSelect = { chosenRuleId = it }
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+    }
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -456,13 +477,13 @@ private fun SelectionContent(
     ) {
         SiphonSecondaryButton(
             text = "Download later",
-            onClick = { onDownloadSelected(metadata, selected.toList(), true) },
+            onClick = { onDownloadSelected(metadata, selected.toList(), true, chosenRuleId) },
             enabled = selected.isNotEmpty(),
             modifier = Modifier.weight(1f)
         )
         SiphonPrimaryButton(
             text = if (selected.isEmpty()) "Download" else "Download ${selected.size}",
-            onClick = { onDownloadSelected(metadata, selected.toList(), false) },
+            onClick = { onDownloadSelected(metadata, selected.toList(), false, chosenRuleId) },
             enabled = selected.isNotEmpty(),
             modifier = Modifier.weight(1f)
         )
@@ -472,13 +493,16 @@ private fun SelectionContent(
 @Composable
 private fun MetadataContent(
     metadata: MediaMetadata,
+    waitlistRules: List<WaitlistRule>,
+    defaultRuleId: String?,
     onDownloadNow: (MediaMetadata, String?, String?) -> Unit,
-    onDownloadLater: (MediaMetadata, String?, String?) -> Unit
+    onDownloadLater: (MediaMetadata, String?, String?, String?) -> Unit
 ) {
     val context = LocalContext.current
     var selectedId by remember(metadata.url) {
         mutableStateOf(metadata.formats.firstOrNull()?.formatId)
     }
+    var chosenRuleId by remember(metadata.url, defaultRuleId) { mutableStateOf(defaultRuleId) }
     val selected = metadata.formats.firstOrNull { it.formatId == selectedId }
 
     Box(
@@ -581,7 +605,16 @@ private fun MetadataContent(
         )
     }
 
-    Spacer(modifier = Modifier.height(18.dp))
+    if (waitlistRules.isNotEmpty()) {
+        Spacer(modifier = Modifier.height(12.dp))
+        RuleSelectorChip(
+            rules = waitlistRules,
+            selectedRuleId = chosenRuleId,
+            onSelect = { chosenRuleId = it }
+        )
+    }
+
+    Spacer(modifier = Modifier.height(16.dp))
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -589,7 +622,7 @@ private fun MetadataContent(
     ) {
         SiphonSecondaryButton(
             text = "Download later",
-            onClick = { onDownloadLater(metadata, selected?.formatId, selected?.label) },
+            onClick = { onDownloadLater(metadata, selected?.formatId, selected?.label, chosenRuleId) },
             modifier = Modifier.weight(1f)
         )
         SiphonPrimaryButton(
@@ -597,6 +630,63 @@ private fun MetadataContent(
             onClick = { onDownloadNow(metadata, selected?.formatId, selected?.label) },
             modifier = Modifier.weight(1f)
         )
+    }
+}
+
+@Composable
+private fun RuleSelectorChip(
+    rules: List<WaitlistRule>,
+    selectedRuleId: String?,
+    onSelect: (String?) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val label = selectedRuleId?.let { id -> rules.firstOrNull { it.id == id }?.name } ?: "Any Wi-Fi"
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "Waitlist rule",
+            fontSize = 12.sp,
+            color = TextSecondary
+        )
+        Box {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(DarkElevated)
+                    .border(1.dp, DarkBorder, RoundedCornerShape(12.dp))
+                    .clickable { expanded = true }
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = "$label ▾",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = TextPrimary
+                )
+            }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                DropdownMenuItem(
+                    text = { Text("Any Wi-Fi") },
+                    onClick = {
+                        expanded = false
+                        onSelect(null)
+                    }
+                )
+                rules.forEach { rule ->
+                    DropdownMenuItem(
+                        text = { Text(rule.name) },
+                        onClick = {
+                            expanded = false
+                            onSelect(rule.id)
+                        }
+                    )
+                }
+            }
+        }
     }
 }
 

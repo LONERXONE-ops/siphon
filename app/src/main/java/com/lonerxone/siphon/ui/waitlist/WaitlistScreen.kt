@@ -1,8 +1,11 @@
 package com.lonerxone.siphon.ui.waitlist
 
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,15 +19,22 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddLink
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -40,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -47,6 +58,7 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.lonerxone.siphon.data.db.entity.DownloadItem
 import com.lonerxone.siphon.data.db.entity.DownloadStatus
+import com.lonerxone.siphon.data.db.entity.WaitlistRule
 import com.lonerxone.siphon.data.network.NetworkState
 import com.lonerxone.siphon.ui.components.CircleActionButton
 import com.lonerxone.siphon.ui.components.MediaThumbnail
@@ -61,6 +73,8 @@ import com.lonerxone.siphon.ui.theme.DarkBackground
 import com.lonerxone.siphon.ui.theme.DarkBorder
 import com.lonerxone.siphon.ui.theme.DarkElevated
 import com.lonerxone.siphon.ui.theme.DarkSurface
+import com.lonerxone.siphon.ui.theme.OnAccent
+import com.lonerxone.siphon.ui.theme.PrimaryGradientStart
 import com.lonerxone.siphon.ui.theme.TextMuted
 import com.lonerxone.siphon.ui.theme.TextPrimary
 import com.lonerxone.siphon.ui.theme.TextSecondary
@@ -72,8 +86,17 @@ fun WaitlistScreen(
     val waitlistItems by viewModel.waitlistItems.collectAsState()
     val activeDownloads by viewModel.activeDownloads.collectAsState()
     val networkState by viewModel.networkState.collectAsState()
+    val rules by viewModel.rules.collectAsState()
+    val savedNetworks by viewModel.savedNetworks.collectAsState()
+    val defaultRuleId by viewModel.defaultRuleId.collectAsState()
 
     var showBatchDialog by remember { mutableStateOf(false) }
+    var showRulesSheet by remember { mutableStateOf(false) }
+
+    val rulesById = remember(rules) { rules.associateBy { it.id } }
+    val defaultRuleName = remember(rulesById, defaultRuleId) {
+        defaultRuleId?.let { rulesById[it]?.name } ?: "Any Wi-Fi"
+    }
 
     // Started downloads that were paused live on the Home screen, not here
     val shown = waitlistItems.filter { !(it.progress > 0f && it.status != DownloadStatus.WAITING) }
@@ -132,15 +155,20 @@ fun WaitlistScreen(
                 StatusBanner(
                     networkState = networkState,
                     activeCount = activeDownloads.size,
-                    waitlistCount = shown.size
+                    waitlistCount = shown.size,
+                    defaultRuleName = defaultRuleName,
+                    onClickRules = { showRulesSheet = true }
                 )
 
                 Spacer(modifier = Modifier.height(14.dp))
 
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    PillAction(label = "Rules: $defaultRuleName", onClick = { showRulesSheet = true }, highlight = true)
                     PillAction(label = "Hold all", onClick = { viewModel.pauseAll() })
                     PillAction(label = "Start all", onClick = { viewModel.resumeAll() })
                 }
@@ -175,7 +203,7 @@ fun WaitlistScreen(
                             Text("Your waitlist is empty", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                "Choose Download later on any link and it starts by itself on Wi-Fi.",
+                                "Choose Download later on any link or paste links here. They auto-start when your Wi-Fi rule matches.",
                                 color = TextSecondary,
                                 fontSize = 12.sp,
                                 modifier = Modifier.padding(horizontal = 16.dp)
@@ -185,9 +213,18 @@ fun WaitlistScreen(
                 }
             } else {
                 itemsIndexed(shown, key = { _, it -> it.id }) { index, item ->
+                    val effectiveRuleId = item.ruleId ?: defaultRuleId
+                    val ruleLabel = effectiveRuleId?.let { rulesById[it]?.name } ?: "Any Wi-Fi"
                     WaitlistCard(
                         item = item,
                         position = index + 1,
+                        canMoveUp = index > 0,
+                        canMoveDown = index < shown.lastIndex,
+                        ruleLabel = ruleLabel,
+                        availableRules = rules,
+                        onSelectRule = { newRuleId -> viewModel.setItemRule(item.id, newRuleId) },
+                        onMoveUp = { viewModel.moveItem(shown, index, -1) },
+                        onMoveDown = { viewModel.moveItem(shown, index, 1) },
                         onStartNow = { viewModel.startNow(item) },
                         onPauseToggle = {
                             if (item.status == DownloadStatus.PAUSED_BY_USER) {
@@ -209,26 +246,54 @@ fun WaitlistScreen(
 
         if (showBatchDialog) {
             BatchPasteDialog(
+                rules = rules,
+                defaultRuleId = defaultRuleId,
                 onDismiss = { showBatchDialog = false },
-                onAddLinks = { text ->
-                    viewModel.addBatchLinks(text)
+                onAddLinks = { text, ruleId ->
+                    viewModel.addBatchLinks(text, ruleId)
                     showBatchDialog = false
                 }
+            )
+        }
+
+        if (showRulesSheet) {
+            WaitlistRulesSheet(
+                rules = rules,
+                savedNetworks = savedNetworks,
+                defaultRuleId = defaultRuleId,
+                networkState = networkState,
+                onDismiss = { showRulesSheet = false },
+                onSetDefaultRule = { viewModel.setDefaultRule(it) },
+                onSaveRule = { viewModel.saveRule(it) },
+                onDeleteRule = { viewModel.deleteRule(it) },
+                onAddNetwork = { ssid, label -> viewModel.addSavedNetwork(ssid, label) },
+                onDeleteNetwork = { viewModel.deleteSavedNetwork(it) },
+                onRefreshNetwork = { viewModel.refreshNetwork() }
             )
         }
     }
 }
 
 @Composable
-private fun PillAction(label: String, onClick: () -> Unit) {
-    Box(
+private fun PillAction(label: String, onClick: () -> Unit, highlight: Boolean = false) {
+    Row(
         modifier = Modifier
             .clip(RoundedCornerShape(20.dp))
-            .background(DarkElevated)
-            .border(1.dp, DarkBorder, RoundedCornerShape(20.dp))
+            .background(if (highlight) DarkSurface else DarkElevated)
+            .border(1.dp, if (highlight) TextSecondary else DarkBorder, RoundedCornerShape(20.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 7.dp)
+            .padding(horizontal = 14.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
+        if (highlight) {
+            Icon(
+                Icons.Default.Tune,
+                contentDescription = null,
+                tint = TextPrimary,
+                modifier = Modifier.size(14.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+        }
         Text(
             text = label,
             fontSize = 12.sp,
@@ -242,26 +307,29 @@ private fun PillAction(label: String, onClick: () -> Unit) {
 fun StatusBanner(
     networkState: NetworkState,
     activeCount: Int,
-    waitlistCount: Int
+    waitlistCount: Int,
+    defaultRuleName: String = "Any Wi-Fi",
+    onClickRules: () -> Unit = {}
 ) {
+    val ssidSuffix = networkState.ssid?.let { " • $it" } ?: ""
     val title: String
     val subtitle: String
     when {
         activeCount > 0 -> {
-            title = "Downloading $activeCount"
+            title = "Downloading $activeCount$ssidSuffix"
             subtitle = "Working through your list."
         }
         networkState.isUsableForDownload -> {
-            title = "Wi-Fi connected"
-            subtitle = if (waitlistCount > 0) "Starting your waitlist..." else "New waitlist items start right away."
+            title = "Wi-Fi connected$ssidSuffix"
+            subtitle = if (waitlistCount > 0) "Active rule: $defaultRuleName" else "New waitlist items auto-start on $defaultRuleName."
         }
         networkState.isMetered && !networkState.isWifi -> {
             title = "On mobile data"
-            subtitle = "Waitlist downloads wait for Wi-Fi."
+            subtitle = "Waitlist items wait for $defaultRuleName."
         }
         else -> {
             title = "Waiting for Wi-Fi"
-            subtitle = "Downloads start automatically when you connect."
+            subtitle = "Downloads auto-start on $defaultRuleName."
         }
     }
 
@@ -271,6 +339,7 @@ fun StatusBanner(
             .clip(RoundedCornerShape(18.dp))
             .background(DarkSurface)
             .border(1.dp, DarkBorder, RoundedCornerShape(18.dp))
+            .clickable(onClick = onClickRules)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -278,17 +347,21 @@ fun StatusBanner(
 
         Spacer(modifier = Modifier.width(14.dp))
 
-        Column {
+        Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
                 color = TextPrimary,
                 fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = subtitle,
                 color = TextSecondary,
-                fontSize = 12.sp
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -298,11 +371,19 @@ fun StatusBanner(
 fun WaitlistCard(
     item: DownloadItem,
     position: Int,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
+    ruleLabel: String,
+    availableRules: List<WaitlistRule>,
+    onSelectRule: (String?) -> Unit,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
     onStartNow: () -> Unit,
     onPauseToggle: () -> Unit,
     onRemove: () -> Unit
 ) {
     val isHeld = item.status == DownloadStatus.PAUSED_BY_USER
+    var ruleMenuOpen by remember { mutableStateOf(false) }
 
     SiphonCard(modifier = Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -341,16 +422,44 @@ fun WaitlistCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(modifier = Modifier.height(6.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.horizontalScroll(rememberScrollState())
+                ) {
                     SiphonStatusChip(status = item.status)
                     Spacer(modifier = Modifier.width(6.dp))
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(DarkElevated)
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        Text(text = "Any Wi-Fi", fontSize = 11.sp, color = TextSecondary)
+                    Box {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(DarkElevated)
+                                .border(1.dp, DarkBorder, RoundedCornerShape(10.dp))
+                                .clickable { ruleMenuOpen = true }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Text(text = "$ruleLabel ▾", fontSize = 11.sp, color = TextPrimary)
+                        }
+                        DropdownMenu(
+                            expanded = ruleMenuOpen,
+                            onDismissRequest = { ruleMenuOpen = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Any Wi-Fi") },
+                                onClick = {
+                                    ruleMenuOpen = false
+                                    onSelectRule(null)
+                                }
+                            )
+                            availableRules.forEach { rule ->
+                                DropdownMenuItem(
+                                    text = { Text(rule.name) },
+                                    onClick = {
+                                        ruleMenuOpen = false
+                                        onSelectRule(rule.id)
+                                    }
+                                )
+                            }
+                        }
                     }
                     if (item.totalBytes > 0L) {
                         Spacer(modifier = Modifier.width(6.dp))
@@ -377,58 +486,107 @@ fun WaitlistCard(
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End,
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            CircleActionButton(
-                icon = Icons.Default.PlayArrow,
-                description = "Start now",
-                filled = true,
-                onClick = onStartNow
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            CircleActionButton(
-                icon = if (isHeld) Icons.Default.PlayArrow else Icons.Default.Pause,
-                description = if (isHeld) "Release hold" else "Hold",
-                onClick = onPauseToggle
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            CircleActionButton(
-                icon = Icons.Default.Delete,
-                description = "Remove",
-                onClick = onRemove
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (canMoveUp) {
+                    CircleActionButton(
+                        icon = Icons.Default.KeyboardArrowUp,
+                        description = "Move up",
+                        size = 32.dp,
+                        onClick = onMoveUp
+                    )
+                }
+                if (canMoveDown) {
+                    CircleActionButton(
+                        icon = Icons.Default.KeyboardArrowDown,
+                        description = "Move down",
+                        size = 32.dp,
+                        onClick = onMoveDown
+                    )
+                }
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircleActionButton(
+                    icon = Icons.Default.PlayArrow,
+                    description = "Start now",
+                    filled = true,
+                    onClick = onStartNow
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                CircleActionButton(
+                    icon = if (isHeld) Icons.Default.PlayArrow else Icons.Default.Pause,
+                    description = if (isHeld) "Release hold" else "Hold",
+                    onClick = onPauseToggle
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                CircleActionButton(
+                    icon = Icons.Default.Delete,
+                    description = "Remove",
+                    onClick = onRemove
+                )
+            }
         }
     }
 }
 
 @Composable
 fun BatchPasteDialog(
+    rules: List<WaitlistRule>,
+    defaultRuleId: String?,
     onDismiss: () -> Unit,
-    onAddLinks: (String) -> Unit
+    onAddLinks: (String, String?) -> Unit
 ) {
+    val context = LocalContext.current
     var rawText by remember { mutableStateOf("") }
+    var selectedRuleId by remember { mutableStateOf(defaultRuleId) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            Text("Add links", fontWeight = FontWeight.Bold, color = TextPrimary)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Park links", fontWeight = FontWeight.Bold, color = TextPrimary)
+                TextButton(
+                    onClick = {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        val clip = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
+                        if (!clip.isNullOrBlank()) {
+                            rawText = if (rawText.isBlank()) clip else "$rawText\n$clip"
+                        }
+                    }
+                ) {
+                    Icon(
+                        Icons.Default.ContentPaste,
+                        contentDescription = null,
+                        tint = TextPrimary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Paste", color = TextPrimary, fontSize = 12.sp)
+                }
+            }
         },
         text = {
             Column {
                 Text(
-                    "Paste your links below, one per line. They all go to the waitlist.",
+                    "Paste one or more links below (one per line). They park on the waitlist until your Wi-Fi rule matches.",
                     color = TextSecondary,
-                    fontSize = 13.sp
+                    fontSize = 12.sp
                 )
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(10.dp))
                 OutlinedTextField(
                     value = rawText,
                     onValueChange = { rawText = it },
                     placeholder = { Text("https://...\nhttps://...", color = TextMuted) },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(160.dp),
+                        .height(145.dp),
                     shape = RoundedCornerShape(12.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = DarkSurface,
@@ -440,12 +598,57 @@ fun BatchPasteDialog(
                         cursorColor = TextPrimary
                     )
                 )
+
+                if (rules.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text("Auto-start rule", fontSize = 11.sp, color = TextSecondary)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val anySelected = selectedRuleId == null
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (anySelected) PrimaryGradientStart else DarkSurface)
+                                .border(1.dp, if (anySelected) PrimaryGradientStart else DarkBorder, RoundedCornerShape(14.dp))
+                                .clickable { selectedRuleId = null }
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                "Any Wi-Fi",
+                                fontSize = 11.sp,
+                                fontWeight = if (anySelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (anySelected) OnAccent else TextSecondary
+                            )
+                        }
+                        rules.forEach { rule ->
+                            val isSel = selectedRuleId == rule.id
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (isSel) PrimaryGradientStart else DarkSurface)
+                                    .border(1.dp, if (isSel) PrimaryGradientStart else DarkBorder, RoundedCornerShape(14.dp))
+                                    .clickable { selectedRuleId = rule.id }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                            ) {
+                                Text(
+                                    rule.name,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isSel) OnAccent else TextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
             SiphonPrimaryButton(
                 text = "Add to waitlist",
-                onClick = { onAddLinks(rawText) }
+                onClick = { onAddLinks(rawText, selectedRuleId) }
             )
         },
         dismissButton = {
