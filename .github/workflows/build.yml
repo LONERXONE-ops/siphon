@@ -19,15 +19,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.9
-      - name: Restore debug keystore
-        id: ks
-        uses: actions/cache@v4
-        with:
-          path: app/debug.keystore
-          key: debug-keystore-v1
-      - name: Create debug keystore if missing
-        if: steps.ks.outputs.cache-hit != 'true'
-        run: keytool -genkeypair -v -keystore app/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+      - name: Restore signing key
+        run: base64 -d app/siphon.keystore.b64 > app/siphon.keystore
       - name: Run unit tests
         run: gradle testDebugUnitTest --stacktrace
       - name: Build debug APK

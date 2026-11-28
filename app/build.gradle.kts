@@ -14,8 +14,11 @@ android {
         applicationId = "com.lonerxone.siphon"
         minSdk = 29
         targetSdk = 34
-        versionCode = (project.findProperty("buildNumber") as String?)?.toIntOrNull() ?: 1
-        versionName = "0.3." + ((project.findProperty("buildNumber") as String?) ?: "0")
+        val buildNum = (project.findProperty("buildNumber") as String?)?.toIntOrNull()
+            ?: System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
+            ?: 1
+        versionCode = buildNum
+        versionName = "0.3.$buildNum"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
@@ -23,14 +26,11 @@ android {
     }
 
     signingConfigs {
-        getByName("debug") {
-            val ks = file("debug.keystore")
-            if (ks.exists()) {
-                storeFile = ks
-                storePassword = "android"
-                keyAlias = "androiddebugkey"
-                keyPassword = "android"
-            }
+        create("siphon") {
+            storeFile = file("siphon.keystore")
+            storePassword = "siphon1234"
+            keyAlias = "siphon"
+            keyPassword = "siphon1234"
         }
     }
 
@@ -39,7 +39,10 @@ android {
             isMinifyEnabled = false
             isShrinkResources = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("siphon")
+        }
+        debug {
+            signingConfig = signingConfigs.getByName("siphon")
         }
     }
     compileOptions {
