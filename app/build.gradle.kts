@@ -117,5 +117,6 @@ dependencies {
     implementation("io.github.junkfood02.youtubedl-android:aria2c:0.17.2")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("com.google.truth:truth:1.4.4")
     testImplementation(kotlin("test"))
 }
