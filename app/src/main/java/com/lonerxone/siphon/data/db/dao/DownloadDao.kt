@@ -94,9 +94,18 @@ interface DownloadDao {
     @Query("DELETE FROM download_items WHERE id = :id")
     suspend fun deleteById(id: String)
 
-    @Query("SELECT COUNT(*) FROM download_items WHERE status = 'DOWNLOADING'")
+    @Query("SELECT COUNT(*) FROM download_items WHERE status IN ('DOWNLOADING', 'QUEUED', 'MOVING')")
     suspend fun getActiveDownloadCount(): Int
 
     @Query("SELECT MAX(position) FROM download_items")
     suspend fun getMaxPosition(): Int?
+
+    @Query("UPDATE download_items SET ruleId = :ruleId WHERE id = :id")
+    suspend fun updateRuleId(id: String, ruleId: String?)
+
+    @Query("UPDATE download_items SET position = :position WHERE id = :id")
+    suspend fun updatePosition(id: String, position: Int)
+
+    @Query("UPDATE download_items SET mobileDataApproved = :approved WHERE id = :id")
+    suspend fun updateMobileDataApproved(id: String, approved: Boolean)
 }

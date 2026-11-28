@@ -40,6 +40,15 @@ class StorageManagerImpl @Inject constructor(
         return getRemovableSdCardDir() != null
     }
 
+    override fun getSdCardFreeBytes(): Long? {
+        return getRemovableSdCardDir()?.usableSpace
+    }
+
+    override fun getPhoneFreeBytes(): Long {
+        val dir = context.getExternalFilesDir(null) ?: context.filesDir
+        return dir.usableSpace
+    }
+
     override fun getStagingDirectory(): File {
         val sdDir = getRemovableSdCardDir()
         val baseDir = sdDir ?: context.getExternalFilesDir(null) ?: context.filesDir

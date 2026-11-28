@@ -15,7 +15,7 @@ import com.lonerxone.siphon.data.db.entity.WaitlistRule
         WaitlistRule::class,
         SavedNetwork::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 @TypeConverters(Converters::class)

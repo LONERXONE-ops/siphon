@@ -31,11 +31,17 @@ interface DownloadRepository {
         ruleId: String? = null
     ): Result<DownloadItem>
 
-    suspend fun addBatchLinks(urls: List<String>): Int
+    suspend fun addBatchLinks(urls: List<String>, ruleId: String? = null): Int
 
     suspend fun pauseDownload(id: String)
 
     suspend fun resumeDownload(id: String)
+
+    suspend fun startNowFromWaitlist(id: String, allowMobileData: Boolean = false)
+
+    suspend fun updateItemRule(id: String, ruleId: String?)
+
+    suspend fun reorderWaitlist(orderedIds: List<String>)
 
     suspend fun cancelDownload(id: String)
 

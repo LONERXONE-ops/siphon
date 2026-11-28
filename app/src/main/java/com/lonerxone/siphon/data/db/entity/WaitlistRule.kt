@@ -18,8 +18,14 @@ data class WaitlistRule(
     val allowMetered: Boolean = false,
     val requireCharging: Boolean = false,
     val windowStartMinutes: Int? = null, // e.g. 23 * 60 = 1380 (11 PM)
-    val windowEndMinutes: Int? = null     // e.g. 6 * 60 = 360 (6 AM)
-)
+    val windowEndMinutes: Int? = null,   // e.g. 6 * 60 = 360 (6 AM)
+    val allowedSsids: String = ""        // newline-separated SSIDs when ruleType == SPECIFIC_WIFI
+) {
+    fun parsedSsids(): List<String> = allowedSsids
+        .split("\n", ",")
+        .map { it.trim() }
+        .filter { it.isNotBlank() }
+}
 
 @Entity(tableName = "saved_networks")
 data class SavedNetwork(

@@ -24,7 +24,8 @@ data class UserPreferences(
     val allowMeteredWifi: Boolean = false,
     val autoAllowMobileDataMb: Long? = null,
     val subfolderOrganizeMode: String = "BY_SITE", // BY_SITE, BY_TYPE, FLAT
-    val lastUsedFormat: String? = null
+    val lastUsedFormat: String? = null,
+    val defaultWaitlistRuleId: String? = null // null = Any Wi-Fi
 )
 
 @Singleton
@@ -41,6 +42,7 @@ class UserPreferencesRepository @Inject constructor(
         val KEY_AUTO_ALLOW_MOBILE_MB = longPreferencesKey("auto_allow_mobile_mb")
         val KEY_ORGANIZE_MODE = stringPreferencesKey("organize_mode")
         val KEY_LAST_USED_FORMAT = stringPreferencesKey("last_used_format")
+        val KEY_DEFAULT_WAITLIST_RULE_ID = stringPreferencesKey("default_waitlist_rule_id")
     }
 
     val userPreferencesFlow: Flow<UserPreferences> = dataStore.data.map { preferences ->
@@ -51,7 +53,8 @@ class UserPreferencesRepository @Inject constructor(
             allowMeteredWifi = preferences[KEY_ALLOW_METERED_WIFI] ?: false,
             autoAllowMobileDataMb = preferences[KEY_AUTO_ALLOW_MOBILE_MB],
             subfolderOrganizeMode = preferences[KEY_ORGANIZE_MODE] ?: "BY_SITE",
-            lastUsedFormat = preferences[KEY_LAST_USED_FORMAT]
+            lastUsedFormat = preferences[KEY_LAST_USED_FORMAT],
+            defaultWaitlistRuleId = preferences[KEY_DEFAULT_WAITLIST_RULE_ID]
         )
     }
 
@@ -87,5 +90,15 @@ class UserPreferencesRepository @Inject constructor(
 
     suspend fun setLastUsedFormat(format: String) {
         dataStore.edit { it[KEY_LAST_USED_FORMAT] = format }
+    }
+
+    suspend fun setDefaultWaitlistRuleId(ruleId: String?) {
+        dataStore.edit {
+            if (ruleId.isNullOrBlank()) {
+                it.remove(KEY_DEFAULT_WAITLIST_RULE_ID)
+            } else {
+                it[KEY_DEFAULT_WAITLIST_RULE_ID] = ruleId
+            }
+        }
     }
 }

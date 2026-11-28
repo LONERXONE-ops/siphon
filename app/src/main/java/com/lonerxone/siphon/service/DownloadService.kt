@@ -72,6 +72,14 @@ class DownloadService : Service() {
                     pauseDownloadJob(downloadId)
                 }
             }
+            ACTION_RESUME -> {
+                if (downloadId != null) {
+                    serviceScope.launch {
+                        downloadDao.updateStatus(downloadId, DownloadStatus.QUEUED, pausedByUser = false)
+                        startDownloadJob(downloadId)
+                    }
+                }
+            }
             ACTION_CANCEL -> {
                 if (downloadId != null) {
                     cancelDownloadJob(downloadId)
@@ -130,50 +138,59 @@ class DownloadService : Service() {
                 onSuccess = { stagedFile ->
                     // Transition to MOVING state
                     downloadDao.updateStatus(downloadId, DownloadStatus.MOVING, pausedByUser = false)
+                    val finalFileSize = stagedFile.length().coerceAtLeast(item.totalBytes)
+                    val latestItem = downloadDao.getById(downloadId) ?: item
 
                     val targetUriStr = prefs.sdFolderUri ?: "siphon://phone"
-                    if (targetUriStr != null) {
-                        val targetUri = Uri.parse(targetUriStr)
-                        val subfolder = if (prefs.subfolderOrganizeMode == "BY_SITE") item.site else null
-
-                        val moveResult = storageManager.moveToTargetSaf(
-                            stagingFile = stagedFile,
-                            targetTreeUri = targetUri,
-                            subfolderName = subfolder
-                        )
-
-                        moveResult.fold(
-                            onSuccess = { finalUri ->
-                                downloadDao.update(
-                                    item.copy(
-                                        status = DownloadStatus.COMPLETED,
-                                        stagingPath = null,
-                                        finalUri = finalUri.toString(),
-                                        completedAt = System.currentTimeMillis(),
-                                        progress = 100f
-                                    )
-                                )
-                            },
-                            onFailure = { err ->
-                                downloadDao.updateStatus(
-                                    downloadId,
-                                    DownloadStatus.FAILED,
-                                    pausedByUser = false,
-                                    errorMessage = "Could not save the file: ${err.message}"
-                                )
-                            }
-                        )
-                    } else {
-                        // User hasn't configured SAF folder yet, keep in staging
-                        downloadDao.update(
-                            item.copy(
-                                status = DownloadStatus.COMPLETED,
-                                stagingPath = stagedFile.absolutePath,
-                                completedAt = System.currentTimeMillis(),
-                                progress = 100f
-                            )
-                        )
+                    val targetUri = Uri.parse(targetUriStr)
+                    val subfolder = when (prefs.subfolderOrganizeMode) {
+                        "BY_SITE" -> latestItem.site.takeIf { it.isNotBlank() }
+                        "BY_TYPE" -> when (com.lonerxone.siphon.ui.components.mediaKindOf(latestItem.formatLabel, stagedFile.name)) {
+                            "VIDEO" -> "Videos"
+                            "AUDIO" -> "Audio"
+                            "IMAGE" -> "Images"
+                            else -> "Files"
+                        }
+                        else -> null // FLAT
                     }
+
+                    val moveResult = storageManager.moveToTargetSaf(
+                        stagingFile = stagedFile,
+                        targetTreeUri = targetUri,
+                        subfolderName = subfolder
+                    )
+
+                    moveResult.fold(
+                        onSuccess = { finalUri ->
+                            downloadDao.update(
+                                latestItem.copy(
+                                    status = DownloadStatus.COMPLETED,
+                                    stagingPath = null,
+                                    finalUri = finalUri.toString(),
+                                    bytesDownloaded = finalFileSize,
+                                    totalBytes = finalFileSize,
+                                    speedBps = 0L,
+                                    etaSeconds = 0L,
+                                    completedAt = System.currentTimeMillis(),
+                                    progress = 100f,
+                                    errorMessage = null
+                                )
+                            )
+                            File(storageManager.getStagingDirectory(), downloadId).deleteRecursively()
+                            notificationHelper.showWaitlistCompletedNotification(
+                                count = 1,
+                                totalBytesFormatted = com.lonerxone.siphon.ui.components.formatFileSize(finalFileSize)
+                            )
+                        },
+                        onFailure = { err ->
+                            downloadDao.updateStatus(
+                                downloadId,
+                                DownloadStatus.FAILED,
+                                pausedByUser = false,
+                                errorMessage = "Could not save the file: ${err.message}"
+                            )
+                        }
+                    )
                 },
                 onFailure = { err ->
                     val st = downloadDao.getById(downloadId)?.status
@@ -238,14 +255,11 @@ class DownloadService : Service() {
 
     private fun checkAllJobsFinished() {
         if (activeJobs.isEmpty()) {
+            // Trigger scheduler on its own persistent scope BEFORE stopSelf() cancels serviceScope
+            scheduler.requestEvaluation()
             releaseWakeLock()
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
-
-            // Trigger scheduler for any remaining waitlist items
-            serviceScope.launch {
-                scheduler.evaluateQueue(networkMonitor.getCurrentState())
-            }
         }
     }
 

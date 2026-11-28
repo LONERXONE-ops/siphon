@@ -15,6 +15,8 @@ interface StorageManager {
     fun checkStorageStatus(requiredBytes: Long): StorageStatus
     fun getStagingDirectory(): File
     fun isSdCardMounted(): Boolean
+    fun getSdCardFreeBytes(): Long? = null
+    fun getPhoneFreeBytes(): Long = 0L
     suspend fun saveToPhoneStorage(
         stagingFile: File,
         subfolderName: String? = null

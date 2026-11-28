@@ -133,6 +133,8 @@ class DownloadRepositoryImpl @Inject constructor(
         formatLabel: String?,
         ruleId: String?
     ): Result<DownloadItem> = withContext(Dispatchers.IO) {
+        val prefs = preferencesRepository.userPreferencesFlow.first()
+        val effectiveRuleId = ruleId ?: prefs.defaultWaitlistRuleId
         val engineType = engineRouter.determineEngineType(url)
         val maxPos = downloadDao.getMaxPosition() ?: 0
         val format = metadata.formats.find { it.formatId == formatId }
@@ -150,7 +152,7 @@ class DownloadRepositoryImpl @Inject constructor(
             status = DownloadStatus.WAITING,
             pausedByUser = false,
             totalBytes = format?.fileSizeApprox ?: 0L,
-            ruleId = ruleId,
+            ruleId = effectiveRuleId,
             position = maxPos + 1
         )
 
@@ -164,21 +166,38 @@ class DownloadRepositoryImpl @Inject constructor(
         Result.success(item)
     }
 
-    override suspend fun addBatchLinks(urls: List<String>): Int = withContext(Dispatchers.IO) {
+    override suspend fun addBatchLinks(urls: List<String>, ruleId: String?): Int = withContext(Dispatchers.IO) {
         var added = 0
+        val prefs = preferencesRepository.userPreferencesFlow.first()
+        val effectiveRuleId = ruleId ?: prefs.defaultWaitlistRuleId
         val maxPos = downloadDao.getMaxPosition() ?: 0
 
-        for ((index, url) in urls.withIndex()) {
-            if (url.isBlank()) continue
-            val engineType = engineRouter.determineEngineType(url)
+        for ((index, rawUrl) in urls.withIndex()) {
+            val trimmed = rawUrl.trim()
+            if (trimmed.isBlank()) continue
+            val engineType = engineRouter.determineEngineType(trimmed)
+            val domain = try {
+                val host = java.net.URI(trimmed).host ?: "Web"
+                if (host.startsWith("www.")) host.substring(4) else host
+            } catch (_: Exception) {
+                "Web"
+            }
+            val cleanTitle = try {
+                val uri = java.net.URI(trimmed)
+                val seg = uri.path?.substringAfterLast('/')?.takeIf { it.isNotBlank() && it.length > 2 }
+                if (seg != null) "$domain • ${seg.take(50)}" else trimmed.removePrefix("https://").removePrefix("http://").take(60)
+            } catch (_: Exception) {
+                trimmed.take(60)
+            }
             val item = DownloadItem(
                 id = UUID.randomUUID().toString(),
-                url = url.trim(),
-                title = "Batch link: ${url.trim().take(30)}...",
-                site = "Web",
+                url = trimmed,
+                title = cleanTitle,
+                site = domain,
                 engine = engineType,
                 status = DownloadStatus.WAITING,
                 pausedByUser = false,
+                ruleId = effectiveRuleId,
                 position = maxPos + index + 1
             )
             downloadDao.insert(item)
@@ -207,6 +226,26 @@ class DownloadRepositoryImpl @Inject constructor(
         } else {
             downloadDao.updateStatus(id, DownloadStatus.WAITING, pausedByUser = false)
             scheduler.evaluateQueue(netState)
+        }
+    }
+
+    override suspend fun startNowFromWaitlist(id: String, allowMobileData: Boolean) = withContext(Dispatchers.IO) {
+        val item = downloadDao.getById(id) ?: return@withContext
+        if (allowMobileData && !item.mobileDataApproved) {
+            downloadDao.updateMobileDataApproved(id, true)
+        }
+        downloadDao.updateStatus(id, DownloadStatus.QUEUED, pausedByUser = false)
+        startDownloadService(id)
+    }
+
+    override suspend fun updateItemRule(id: String, ruleId: String?) = withContext(Dispatchers.IO) {
+        downloadDao.updateRuleId(id, ruleId)
+        scheduler.evaluateQueue(networkMonitor.getCurrentState())
+    }
+
+    override suspend fun reorderWaitlist(orderedIds: List<String>) = withContext(Dispatchers.IO) {
+        orderedIds.forEachIndexed { idx, id ->
+            downloadDao.updatePosition(id, idx + 1)
         }
     }
 
