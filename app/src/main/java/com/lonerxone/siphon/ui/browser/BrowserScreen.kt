@@ -604,9 +604,11 @@ fun BrowserScreen(
                 },
                 update = { swipe ->
                     val currentWeb = tab.webView
-                    val attached = if (swipe.childCount > 0) swipe.getChildAt(0) else null
-                    if (attached !== currentWeb) {
-                        swipe.removeAllViews()
+                    if (currentWeb.parent !== swipe) {
+                        for (i in swipe.childCount - 1 downTo 0) {
+                            val child = swipe.getChildAt(i)
+                            if (child is SiphonWebView) swipe.removeView(child)
+                        }
                         (currentWeb.parent as? ViewGroup)?.removeView(currentWeb)
                         swipe.addView(
                             currentWeb,

@@ -22,9 +22,27 @@ jobs:
       - name: Restore signing key
         run: base64 -d app/siphon.keystore.b64 > app/siphon.keystore
       - name: Run unit tests
-        run: gradle testDebugUnitTest --stacktrace
+        run: |
+          set -o pipefail
+          gradle testDebugUnitTest --stacktrace 2>&1 | tee build.log
       - name: Build debug APK
-        run: gradle assembleRelease --stacktrace -PbuildNumber=${{ github.run_number }}
+        run: |
+          set -o pipefail
+          gradle assembleRelease --stacktrace -PbuildNumber=${{ github.run_number }} 2>&1 | tee -a build.log
+      - name: Report failure
+        if: failure()
+        run: |
+          touch build.log
+          git config user.name "siphon-ci"
+          git config user.email "ci@users.noreply.github.com"
+          mkdir -p /tmp/log && cp build.log /tmp/log/build.log
+          git checkout --orphan ci-log
+          git rm -rf --quiet . || true
+          cp /tmp/log/build.log build.log
+          echo "${{ github.run_number }}" > run.txt
+          git add build.log run.txt
+          git commit -q -m "Build log for failed run ${{ github.run_number }}"
+          git push -f origin ci-log
       - uses: actions/upload-artifact@v4
         with:
           name: siphon-debug-apk
