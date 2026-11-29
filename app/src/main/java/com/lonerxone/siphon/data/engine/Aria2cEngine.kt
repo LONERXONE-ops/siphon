@@ -133,7 +133,9 @@ class Aria2cEngine @Inject constructor(
                             etaSeconds = eta
                         )
                     )
-                }
+                },
+                segmentCount = request.segmentCount,
+                speedLimitKbps = request.speedLimitKbps
             )
 
             val finalName = withExtension(

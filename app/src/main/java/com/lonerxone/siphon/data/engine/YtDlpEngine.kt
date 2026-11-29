@@ -572,7 +572,9 @@ class YtDlpEngine @Inject constructor(
                         etaSeconds = eta
                     )
                 )
-            }
+            },
+            segmentCount = request.segmentCount,
+            speedLimitKbps = request.speedLimitKbps
         )
 
         if (target.exists()) target.delete()
@@ -603,9 +605,10 @@ class YtDlpEngine @Inject constructor(
 
         ytdlRequest.apply {
             if (infoFile != null) {
+                val segs = request.segmentCount.coerceIn(1, 8)
                 addOption("--load-info-json", infoFile.absolutePath)
                 addOption("--downloader", "libaria2c.so")
-                addOption("--external-downloader-args", "aria2c:-x 16 -s 16 -k 1M --min-split-size=1M --file-allocation=none")
+                addOption("--external-downloader-args", "aria2c:-x $segs -s $segs -k 1M --min-split-size=1M --file-allocation=none")
             }
 
             val outTemplate = File(request.outputDir, "%(title).100s [%(id)s].%(ext)s").absolutePath

@@ -25,7 +25,8 @@ data class UserPreferences(
     val autoAllowMobileDataMb: Long? = null,
     val subfolderOrganizeMode: String = "BY_SITE", // BY_SITE, BY_TYPE, FLAT
     val lastUsedFormat: String? = null,
-    val defaultWaitlistRuleId: String? = null // null = Any Wi-Fi
+    val defaultWaitlistRuleId: String? = null, // null = Any Wi-Fi
+    val segmentCount: Int = 4
 )
 
 @Singleton
@@ -43,6 +44,7 @@ class UserPreferencesRepository @Inject constructor(
         val KEY_ORGANIZE_MODE = stringPreferencesKey("organize_mode")
         val KEY_LAST_USED_FORMAT = stringPreferencesKey("last_used_format")
         val KEY_DEFAULT_WAITLIST_RULE_ID = stringPreferencesKey("default_waitlist_rule_id")
+        val KEY_SEGMENT_COUNT = intPreferencesKey("segment_count")
     }
 
     val userPreferencesFlow: Flow<UserPreferences> = dataStore.data.map { preferences ->
@@ -54,7 +56,8 @@ class UserPreferencesRepository @Inject constructor(
             autoAllowMobileDataMb = preferences[KEY_AUTO_ALLOW_MOBILE_MB],
             subfolderOrganizeMode = preferences[KEY_ORGANIZE_MODE] ?: "BY_SITE",
             lastUsedFormat = preferences[KEY_LAST_USED_FORMAT],
-            defaultWaitlistRuleId = preferences[KEY_DEFAULT_WAITLIST_RULE_ID]
+            defaultWaitlistRuleId = preferences[KEY_DEFAULT_WAITLIST_RULE_ID],
+            segmentCount = (preferences[KEY_SEGMENT_COUNT] ?: 4).coerceIn(1, 8)
         )
     }
 
@@ -100,5 +103,9 @@ class UserPreferencesRepository @Inject constructor(
                 it[KEY_DEFAULT_WAITLIST_RULE_ID] = ruleId
             }
         }
+    }
+
+    suspend fun setSegmentCount(count: Int) {
+        dataStore.edit { it[KEY_SEGMENT_COUNT] = count.coerceIn(1, 8) }
     }
 }

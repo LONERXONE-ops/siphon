@@ -36,5 +36,6 @@ data class DownloadRequest(
     val formatId: String? = null,
     val outputDir: File,
     val customFileName: String? = null,
-    val speedLimitKbps: Long = 0L
+    val speedLimitKbps: Long = 0L,
+    val segmentCount: Int = 4
 )

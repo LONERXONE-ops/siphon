@@ -63,15 +63,16 @@ class SiphonApp : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
 
-        try {
-            YoutubeDL.getInstance().init(this)
-            FFmpeg.getInstance().init(this)
-            Aria2c.getInstance().init(this)
-        } catch (e: Exception) {
-            Log.e("SiphonApp", "Failed to initialize native download engines", e)
-        }
-
+        // Initialize heavy native engines off the main thread for fast cold startup
         CoroutineScope(Dispatchers.IO).launch {
+            try {
+                YoutubeDL.getInstance().init(this@SiphonApp)
+                FFmpeg.getInstance().init(this@SiphonApp)
+                Aria2c.getInstance().init(this@SiphonApp)
+            } catch (e: Exception) {
+                Log.e("SiphonApp", "Failed to initialize native download engines", e)
+            }
+
             try {
                 downloadDao.normalizeStuckDownloads()
                 scheduler.startListening()

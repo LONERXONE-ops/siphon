@@ -103,6 +103,12 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun setSegmentCount(count: Int) {
+        viewModelScope.launch {
+            preferencesRepository.setSegmentCount(count)
+        }
+    }
+
     fun setDefaultRule(ruleId: String?) {
         viewModelScope.launch {
             preferencesRepository.setDefaultWaitlistRuleId(ruleId)

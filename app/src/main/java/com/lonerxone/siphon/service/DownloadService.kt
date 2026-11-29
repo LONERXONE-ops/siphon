@@ -109,13 +109,15 @@ class DownloadService : Service() {
                 url = item.url,
                 formatId = item.formatId,
                 outputDir = stagingDir,
-                speedLimitKbps = prefs.speedLimitKbps
+                speedLimitKbps = prefs.speedLimitKbps,
+                segmentCount = prefs.segmentCount
             )
 
             var lastProgressAt = 0L
             val downloadResult = engine.startDownload(request) { progress ->
                 val nowMs = System.currentTimeMillis()
-                if (nowMs - lastProgressAt < 900L && progress.progressPercent < 99.5f) return@startDownload
+                // Throttle DB & notification writes to ~4 per second (250ms)
+                if (nowMs - lastProgressAt < 250L && progress.progressPercent < 99.5f) return@startDownload
                 lastProgressAt = nowMs
                 serviceScope.launch {
                     downloadDao.updateProgress(

@@ -359,6 +359,22 @@ fun SettingsScreen(
 
                     Spacer(modifier = Modifier.height(14.dp))
 
+                    Text("Download segments per file", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = TextPrimary)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(1, 2, 4, 6, 8).forEach { seg ->
+                            SettingChip(
+                                label = if (seg == 1) "1 (Single)" else "$seg segments",
+                                selected = prefs.segmentCount == seg
+                            ) { viewModel.setSegmentCount(seg) }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
                     Text("Speed limit", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = TextPrimary)
                     Spacer(modifier = Modifier.height(8.dp))
                     Row(
