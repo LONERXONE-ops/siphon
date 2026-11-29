@@ -640,7 +640,7 @@ fun BrowserScreen(
             }
 
             // Floating "found media" badge
-            AnimatedVisibility(
+            androidx.compose.animation.AnimatedVisibility(
                 visible = tab.found.isNotEmpty() && !tab.showStart,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
