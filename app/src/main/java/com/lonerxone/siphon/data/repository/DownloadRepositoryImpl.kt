@@ -289,7 +289,7 @@ class DownloadRepositoryImpl @Inject constructor(
         }
     }
 
-    override suspend fun renameDownload(id: String, newTitle: String) = withContext(Dispatchers.IO) {
+    override suspend fun renameDownload(id: String, newTitle: String): Unit = withContext(Dispatchers.IO) {
         val cleaned = newTitle.trim()
         if (cleaned.isBlank()) return@withContext
         val item = downloadDao.getById(id) ?: return@withContext
@@ -304,6 +304,7 @@ class DownloadRepositoryImpl @Inject constructor(
             } catch (_: Exception) {
             }
         }
+        Unit
     }
 
     override suspend fun findExistingByUrl(url: String): DownloadItem? = withContext(Dispatchers.IO) {
