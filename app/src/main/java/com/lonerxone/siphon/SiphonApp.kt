@@ -12,6 +12,7 @@ import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.lonerxone.siphon.data.db.dao.DownloadDao
+import com.lonerxone.siphon.data.logging.AppLogger
 import com.lonerxone.siphon.data.repository.WaitlistScheduler
 import com.lonerxone.siphon.data.update.UpdateManager
 import com.yausername.aria2c.Aria2c
@@ -34,6 +35,7 @@ class SiphonApp : Application(), ImageLoaderFactory {
 
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(base)
+        AppLogger.init(base)
         installCrashLogger()
     }
 
@@ -42,6 +44,7 @@ class SiphonApp : Application(), ImageLoaderFactory {
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             try {
                 val trace = Log.getStackTraceString(throwable)
+                AppLogger.logCrash(thread.name, trace)
                 saveCrashReport("SIPHON crashed on thread ${thread.name}\n\n$trace")
             } catch (e: Throwable) {
             }

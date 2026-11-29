@@ -1,11 +1,14 @@
 package com.lonerxone.siphon.ui.settings
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.PowerManager
 import android.provider.DocumentsContract
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -26,16 +29,20 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BatteryAlert
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SdCard
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
@@ -43,6 +50,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -105,6 +113,8 @@ fun SettingsScreen(
     val context = LocalContext.current
 
     var showRulesSheet by remember { mutableStateOf(false) }
+    var showLogsDialog by remember { mutableStateOf(false) }
+    var logsContent by remember { mutableStateOf("") }
 
     val folderPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
@@ -462,6 +472,33 @@ fun SettingsScreen(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
+                // ---------------- Diagnostics & crash logs
+                ExpandableCard(
+                    title = "Diagnostics and crash logs",
+                    icon = Icons.Default.BugReport,
+                    iconTint = TextPrimary,
+                    initiallyExpanded = false,
+                    status = "View, copy or share logs",
+                    statusColor = TextSecondary
+                ) {
+                    Text(
+                        text = "View recorded app events and crash reports to troubleshoot issues.",
+                        fontSize = 12.sp,
+                        color = TextSecondary
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    SiphonSecondaryButton(
+                        text = "Open log viewer",
+                        onClick = {
+                            logsContent = com.lonerxone.siphon.data.logging.AppLogger.readLogs(context)
+                            showLogsDialog = true
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
                 // ---------------- About
                 ExpandableCard(
                     title = "About",
@@ -546,10 +583,89 @@ fun SettingsScreen(
                     AboutPoint("A waitlist that downloads by itself when you are on Wi-Fi")
                     AboutPoint("Saves to your phone or your SD card")
                     AboutPoint("No accounts, no ads, no tracking")
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    SiphonSecondaryButton(
+                        text = "GitHub repository (LONERXONE)",
+                        onClick = {
+                            try {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/LONERXONE-ops/siphon"))
+                                )
+                            } catch (_: Exception) {
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        icon = { Icon(Icons.Default.OpenInNew, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(16.dp)) }
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(24.dp))
             }
+        }
+
+        if (showLogsDialog) {
+            AlertDialog(
+                onDismissRequest = { showLogsDialog = false },
+                containerColor = DarkElevated,
+                title = {
+                    Text("Diagnostics and crash logs", fontWeight = FontWeight.Bold, color = TextPrimary)
+                },
+                text = {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(300.dp)
+                            .verticalScroll(rememberScrollState())
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(DarkBackground)
+                            .padding(10.dp)
+                    ) {
+                        Text(
+                            text = logsContent,
+                            fontSize = 11.sp,
+                            color = TextSecondary
+                        )
+                    }
+                },
+                confirmButton = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(onClick = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("SIPHON Logs", logsContent))
+                            Toast.makeText(context, "Logs copied", Toast.LENGTH_SHORT).show()
+                        }) {
+                            Text("Copy", color = TextPrimary, fontWeight = FontWeight.Bold)
+                        }
+                        TextButton(onClick = {
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, "SIPHON Diagnostics Log")
+                                putExtra(Intent.EXTRA_TEXT, logsContent)
+                            }
+                            try {
+                                context.startActivity(Intent.createChooser(shareIntent, "Share logs"))
+                            } catch (_: Exception) {
+                            }
+                        }) {
+                            Text("Share", color = TextPrimary, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                },
+                dismissButton = {
+                    Row {
+                        TextButton(onClick = {
+                            com.lonerxone.siphon.data.logging.AppLogger.clearLogs(context)
+                            logsContent = "No log entries recorded yet."
+                        }) {
+                            Text("Clear", color = AccentError)
+                        }
+                        TextButton(onClick = { showLogsDialog = false }) {
+                            Text("Close", color = TextSecondary)
+                        }
+                    }
+                }
+            )
         }
 
         if (showRulesSheet) {

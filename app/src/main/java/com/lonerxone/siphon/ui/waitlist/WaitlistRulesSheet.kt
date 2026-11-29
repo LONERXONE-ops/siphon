@@ -92,7 +92,7 @@ fun summarizeRule(rule: WaitlistRule): String {
     val start = rule.windowStartMinutes
     val end = rule.windowEndMinutes
     if (start != null && end != null && start != end) {
-        parts.add("${RuleEvaluator.formatMinutes(start)}–${RuleEvaluator.formatMinutes(end)}")
+        parts.add("${RuleEvaluator.formatMinutes(start)} to ${RuleEvaluator.formatMinutes(end)}")
     }
     return parts.joinToString(" • ")
 }
@@ -156,7 +156,7 @@ fun WaitlistRulesSheet(
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Choose when parked links auto-start. Everything stays flexible — switch rules per link anytime.",
+                text = "Choose when parked links start automatically. Everything stays flexible, and you can switch rules per link anytime.",
                 fontSize = 12.sp,
                 color = TextSecondary
             )

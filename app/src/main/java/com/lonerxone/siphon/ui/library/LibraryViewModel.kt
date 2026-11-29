@@ -90,4 +90,10 @@ class LibraryViewModel @Inject constructor(
             repository.deleteDownload(id, deleteFile = deleteFile)
         }
     }
+
+    fun renameItem(id: String, newTitle: String) {
+        viewModelScope.launch {
+            repository.renameDownload(id, newTitle)
+        }
+    }
 }

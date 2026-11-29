@@ -289,6 +289,41 @@ class DownloadRepositoryImpl @Inject constructor(
         }
     }
 
+    override suspend fun renameDownload(id: String, newTitle: String) = withContext(Dispatchers.IO) {
+        val cleaned = newTitle.trim()
+        if (cleaned.isBlank()) return@withContext
+        val item = downloadDao.getById(id) ?: return@withContext
+        downloadDao.updateTitle(id, cleaned)
+        // Best-effort rename on the underlying SAF document when supported
+        item.finalUri?.let { uriStr ->
+            try {
+                val uri = android.net.Uri.parse(uriStr)
+                if (android.provider.DocumentsContract.isDocumentUri(context, uri)) {
+                    android.provider.DocumentsContract.renameDocument(context.contentResolver, uri, cleaned)
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    override suspend fun findExistingByUrl(url: String): DownloadItem? = withContext(Dispatchers.IO) {
+        downloadDao.findByUrl(url.trim())
+    }
+
+    override suspend fun retryAllFailed() = withContext(Dispatchers.IO) {
+        val failed = downloadDao.getFailedDownloads()
+        val netState = networkMonitor.getCurrentState()
+        for (item in failed) {
+            if (netState.isUsableForDownload || item.mobileDataApproved) {
+                downloadDao.updateStatus(item.id, DownloadStatus.QUEUED, pausedByUser = false, errorMessage = null)
+                startDownloadService(item.id)
+            } else {
+                downloadDao.updateStatus(item.id, DownloadStatus.WAITING, pausedByUser = false, errorMessage = null)
+            }
+        }
+        scheduler.evaluateQueue(netState)
+    }
+
     override suspend fun updateEngine(): Result<String> = withContext(Dispatchers.IO) {
         try {
             // Uses youtubedl-android built-in yt-dlp binary update

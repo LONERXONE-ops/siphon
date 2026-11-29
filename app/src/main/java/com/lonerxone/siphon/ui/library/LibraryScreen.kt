@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
@@ -85,6 +86,8 @@ fun LibraryScreen(
     val context = LocalContext.current
 
     var pendingDelete by remember { mutableStateOf<DownloadItem?>(null) }
+    var pendingRename by remember { mutableStateOf<DownloadItem?>(null) }
+    var renameText by remember { mutableStateOf("") }
     var sortMenuOpen by remember { mutableStateOf(false) }
 
     Box(
@@ -158,7 +161,7 @@ fun LibraryScreen(
                                     }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Name (A–Z)") },
+                                    text = { Text("Name (A to Z)") },
                                     onClick = {
                                         sortMenuOpen = false
                                         viewModel.setSort(LibrarySort.NAME_ASC)
@@ -261,11 +264,57 @@ fun LibraryScreen(
                             }
                         },
                         onShare = { item.finalUri?.let { shareMedia(context, it, item.title) } },
+                        onRename = {
+                            pendingRename = item
+                            renameText = item.title
+                        },
                         onDelete = { pendingDelete = item }
                     )
                 }
             }
         }
+    }
+
+    val renameTarget = pendingRename
+    if (renameTarget != null) {
+        AlertDialog(
+            onDismissRequest = { pendingRename = null },
+            title = { Text("Rename item", fontWeight = FontWeight.Bold, color = TextPrimary) },
+            text = {
+                OutlinedTextField(
+                    value = renameText,
+                    onValueChange = { renameText = it },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = DarkSurface,
+                        unfocusedContainerColor = DarkSurface,
+                        focusedBorderColor = TextSecondary,
+                        unfocusedBorderColor = DarkBorder,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary,
+                        cursorColor = TextPrimary
+                    )
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (renameText.isNotBlank()) {
+                        viewModel.renameItem(renameTarget.id, renameText.trim())
+                    }
+                    pendingRename = null
+                }) {
+                    Text("Save", color = TextPrimary, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRename = null }) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            },
+            containerColor = DarkElevated
+        )
     }
 
     val target = pendingDelete
@@ -336,6 +385,7 @@ private fun LibraryTile(
     item: DownloadItem,
     onOpen: () -> Unit,
     onShare: () -> Unit,
+    onRename: () -> Unit,
     onDelete: () -> Unit
 ) {
     var menuOpen by remember { mutableStateOf(false) }
@@ -403,6 +453,14 @@ private fun LibraryTile(
                         onClick = {
                             menuOpen = false
                             onShare()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Rename") },
+                        leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                        onClick = {
+                            menuOpen = false
+                            onRename()
                         }
                     )
                     DropdownMenuItem(

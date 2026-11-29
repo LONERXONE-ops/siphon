@@ -51,6 +51,12 @@ interface DownloadRepository {
 
     suspend fun deleteDownload(id: String, deleteFile: Boolean = false)
 
+    suspend fun renameDownload(id: String, newTitle: String)
+
+    suspend fun findExistingByUrl(url: String): DownloadItem?
+
+    suspend fun retryAllFailed()
+
     suspend fun updateEngine(): Result<String>
 
     suspend fun normalizeStuckDownloads()

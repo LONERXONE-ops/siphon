@@ -114,8 +114,26 @@ class DownloadService : Service() {
             )
 
             var lastProgressAt = 0L
+            var lastSpaceCheckAt = 0L
             val downloadResult = engine.startDownload(request) { progress ->
                 val nowMs = System.currentTimeMillis()
+                // Periodically guard against running out of storage mid-download
+                if (nowMs - lastSpaceCheckAt > 4000L) {
+                    lastSpaceCheckAt = nowMs
+                    if (stagingDir.usableSpace < 50L * 1024 * 1024) {
+                        serviceScope.launch {
+                            downloadDao.updateStatus(
+                                downloadId,
+                                DownloadStatus.PAUSED_NO_STORAGE,
+                                pausedByUser = false,
+                                errorMessage = "Paused because storage space dropped below 50 MB."
+                            )
+                            engine.pause(downloadId)
+                            com.lonerxone.siphon.data.logging.AppLogger.log("STORAGE", "Low space mid-download for ${item.title}")
+                        }
+                        return@startDownload
+                    }
+                }
                 // Throttle DB & notification writes to ~4 per second (250ms)
                 if (nowMs - lastProgressAt < 250L && progress.progressPercent < 99.5f) return@startDownload
                 lastProgressAt = nowMs
@@ -164,27 +182,27 @@ class DownloadService : Service() {
 
                     moveResult.fold(
                         onSuccess = { finalUri ->
-                            downloadDao.update(
-                                latestItem.copy(
-                                    status = DownloadStatus.COMPLETED,
-                                    stagingPath = null,
-                                    finalUri = finalUri.toString(),
-                                    bytesDownloaded = finalFileSize,
-                                    totalBytes = finalFileSize,
-                                    speedBps = 0L,
-                                    etaSeconds = 0L,
-                                    completedAt = System.currentTimeMillis(),
-                                    progress = 100f,
-                                    errorMessage = null
-                                )
+                            val completedItem = latestItem.copy(
+                                status = DownloadStatus.COMPLETED,
+                                stagingPath = null,
+                                finalUri = finalUri.toString(),
+                                bytesDownloaded = finalFileSize,
+                                totalBytes = finalFileSize,
+                                speedBps = 0L,
+                                etaSeconds = 0L,
+                                completedAt = System.currentTimeMillis(),
+                                progress = 100f,
+                                errorMessage = null
                             )
+                            downloadDao.update(completedItem)
                             File(storageManager.getStagingDirectory(), downloadId).deleteRecursively()
-                            notificationHelper.showWaitlistCompletedNotification(
-                                count = 1,
-                                totalBytesFormatted = com.lonerxone.siphon.ui.components.formatFileSize(finalFileSize)
+                            notificationHelper.showDownloadCompletedNotification(
+                                item = completedItem,
+                                sizeFormatted = com.lonerxone.siphon.ui.components.formatFileSize(finalFileSize)
                             )
                         },
                         onFailure = { err ->
+                            com.lonerxone.siphon.data.logging.AppLogger.log("SAVE", "Failed saving ${item.title}: ${err.message}")
                             downloadDao.updateStatus(
                                 downloadId,
                                 DownloadStatus.FAILED,
@@ -195,9 +213,15 @@ class DownloadService : Service() {
                     )
                 },
                 onFailure = { err ->
-                    val st = downloadDao.getById(downloadId)?.status
-                    val isPaused = st == DownloadStatus.PAUSED_BY_USER || st == DownloadStatus.PAUSED_NO_WIFI
-                    if (!isPaused) {
+                    val latest = downloadDao.getById(downloadId)
+                    val st = latest?.status
+                    val isPaused = st == DownloadStatus.PAUSED_BY_USER ||
+                        st == DownloadStatus.PAUSED_NO_WIFI ||
+                        st == DownloadStatus.PAUSED_NO_STORAGE
+                    if (st == DownloadStatus.PAUSED_BY_USER && latest != null) {
+                        notificationHelper.showPausedNotification(latest)
+                    } else if (!isPaused) {
+                        com.lonerxone.siphon.data.logging.AppLogger.log("DOWNLOAD", "Failed ${item.title}: ${err.message}")
                         downloadDao.updateStatus(
                             downloadId,
                             DownloadStatus.FAILED,

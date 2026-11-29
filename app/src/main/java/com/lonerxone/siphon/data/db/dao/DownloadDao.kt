@@ -108,4 +108,13 @@ interface DownloadDao {
 
     @Query("UPDATE download_items SET mobileDataApproved = :approved WHERE id = :id")
     suspend fun updateMobileDataApproved(id: String, approved: Boolean)
+
+    @Query("UPDATE download_items SET title = :title WHERE id = :id")
+    suspend fun updateTitle(id: String, title: String)
+
+    @Query("SELECT * FROM download_items WHERE url = :url AND status != 'CANCELLED' ORDER BY createdAt DESC LIMIT 1")
+    suspend fun findByUrl(url: String): DownloadItem?
+
+    @Query("SELECT * FROM download_items WHERE status = 'FAILED'")
+    suspend fun getFailedDownloads(): List<DownloadItem>
 }

@@ -222,6 +222,25 @@ fun HomeScreen(
                     StatTile(label = "Saved", value = formatFileSize(totalBytes), modifier = Modifier.weight(1f))
                 }
 
+                val lowStorageMsg = remember(activeDownloads.size, fileCount) { viewModel.getLowStorageWarning() }
+                if (lowStorageMsg != null) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    SiphonCard(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = "Low storage space",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = AccentWarning
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = lowStorageMsg,
+                            fontSize = 12.sp,
+                            color = TextSecondary
+                        )
+                    }
+                }
+
                 if (showBatteryCard) {
                     Spacer(modifier = Modifier.height(16.dp))
                     BackgroundAccessCard(
@@ -292,7 +311,28 @@ fun HomeScreen(
             if (failedDownloads.isNotEmpty()) {
                 item {
                     Spacer(modifier = Modifier.height(18.dp))
-                    SectionHeader(title = "Needs attention", count = failedDownloads.size)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        SectionHeader(title = "Needs attention", count = failedDownloads.size)
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(DarkSurface)
+                                .border(1.dp, DarkBorder, RoundedCornerShape(14.dp))
+                                .clickable { viewModel.retryAllFailed() }
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = "Retry all",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = TextPrimary
+                            )
+                        }
+                    }
                     Spacer(modifier = Modifier.height(12.dp))
                 }
                 items(failedDownloads, key = { "failed-" + it.id }) { item ->

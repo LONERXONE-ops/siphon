@@ -132,6 +132,74 @@ class NotificationHelper @Inject constructor(
         notificationManager.notify(WAITLIST_NOTIFICATION_ID, notification)
     }
 
+    fun showDownloadCompletedNotification(item: DownloadItem, sizeFormatted: String) {
+        val contentIntent = PendingIntent.getActivity(
+            context,
+            item.id.hashCode(),
+            Intent(context, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val builder = NotificationCompat.Builder(context, CHANNEL_WAITLIST)
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setContentTitle(item.title)
+            .setContentText("Saved ($sizeFormatted)")
+            .setContentIntent(contentIntent)
+            .setAutoCancel(true)
+
+        val finalUri = item.finalUri
+        if (!finalUri.isNullOrBlank()) {
+            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(
+                    android.net.Uri.parse(finalUri),
+                    com.lonerxone.siphon.ui.components.guessMimeType(context, finalUri, item.title)
+                )
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val openPending = PendingIntent.getActivity(
+                context,
+                item.id.hashCode() + 1,
+                viewIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.addAction(android.R.drawable.ic_menu_view, "Open", openPending)
+        }
+
+        notificationManager.notify(WAITLIST_NOTIFICATION_ID + (item.id.hashCode() and 0xFF), builder.build())
+    }
+
+    fun showPausedNotification(item: DownloadItem) {
+        val resumeIntent = PendingIntent.getService(
+            context,
+            item.id.hashCode() + 2,
+            Intent(context, DownloadService::class.java).apply {
+                action = DownloadService.ACTION_RESUME
+                putExtra(DownloadService.EXTRA_DOWNLOAD_ID, item.id)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val cancelIntent = PendingIntent.getService(
+            context,
+            item.id.hashCode() + 3,
+            Intent(context, DownloadService::class.java).apply {
+                action = DownloadService.ACTION_CANCEL
+                putExtra(DownloadService.EXTRA_DOWNLOAD_ID, item.id)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_WAITLIST)
+            .setSmallIcon(android.R.drawable.ic_media_pause)
+            .setContentTitle(item.title)
+            .setContentText("Paused at ${item.progress.toInt()}%")
+            .addAction(android.R.drawable.ic_media_play, context.getString(R.string.action_resume), resumeIntent)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, context.getString(R.string.action_cancel), cancelIntent)
+            .setAutoCancel(true)
+            .build()
+
+        notificationManager.notify(WAITLIST_NOTIFICATION_ID + 300 + (item.id.hashCode() and 0xFF), notification)
+    }
+
     fun updateProgressNotification(item: DownloadItem, speedFormatted: String, etaFormatted: String) {
         val notification = buildDownloadProgressNotification(item, speedFormatted, etaFormatted)
         notificationManager.notify(DOWNLOAD_NOTIFICATION_ID, notification)

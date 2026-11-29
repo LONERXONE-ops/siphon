@@ -155,6 +155,31 @@ fun AddLinkBottomSheet(
 
                         is AddSheetUiState.MetadataLoaded -> {
                             val metadata = state.metadata
+                            val duplicate = state.duplicateItem
+                            if (duplicate != null) {
+                                val dupLabel = if (duplicate.status == com.lonerxone.siphon.data.db.entity.DownloadStatus.COMPLETED) {
+                                    "Already downloaded earlier: ${duplicate.title}"
+                                } else {
+                                    "Already in your downloads: ${duplicate.title}"
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(AccentWarning.copy(alpha = 0.14f))
+                                        .border(1.dp, AccentWarning.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                        .padding(horizontal = 12.dp, vertical = 9.dp)
+                                ) {
+                                    Text(
+                                        text = dupLabel,
+                                        fontSize = 12.sp,
+                                        color = AccentWarning,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(12.dp))
+                            }
                             val isSelectionMode = metadata.formats.isNotEmpty() && metadata.formats.all {
                                 it.formatId.startsWith("img:") || it.formatId.startsWith("vid:")
                             }

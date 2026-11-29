@@ -79,7 +79,7 @@ object RuleEvaluator {
         if (start != null && end != null && start != end) {
             val inWindow = isWithinTimeWindow(currentMinutesOfDay, start, end)
             if (!inWindow) {
-                return RuleEvaluationResult(false, "Scheduled for ${formatMinutes(start)} – ${formatMinutes(end)}")
+                return RuleEvaluationResult(false, "Scheduled for ${formatMinutes(start)} to ${formatMinutes(end)}")
             }
         }
 

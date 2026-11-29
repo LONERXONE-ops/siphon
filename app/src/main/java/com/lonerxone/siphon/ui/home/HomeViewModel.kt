@@ -13,6 +13,7 @@ import com.lonerxone.siphon.data.engine.model.MediaMetadata
 import com.lonerxone.siphon.data.network.NetworkMonitor
 import com.lonerxone.siphon.data.network.NetworkState
 import com.lonerxone.siphon.data.repository.DownloadRepository
+import com.lonerxone.siphon.data.storage.StorageManager
 import com.lonerxone.siphon.data.update.UpdateManager
 import com.lonerxone.siphon.data.update.UpdateUiState
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -30,7 +31,11 @@ import javax.inject.Inject
 sealed interface AddSheetUiState {
     object Idle : AddSheetUiState
     object Loading : AddSheetUiState
-    data class MetadataLoaded(val metadata: MediaMetadata, val isMobileData: Boolean) : AddSheetUiState
+    data class MetadataLoaded(
+        val metadata: MediaMetadata,
+        val isMobileData: Boolean,
+        val duplicateItem: DownloadItem? = null
+    ) : AddSheetUiState
     data class MobileDataWarning(val metadata: MediaMetadata, val formatId: String?, val sizeFormatted: String) : AddSheetUiState
     data class Error(val message: String) : AddSheetUiState
 }
@@ -41,7 +46,8 @@ class HomeViewModel @Inject constructor(
     private val networkMonitor: NetworkMonitor,
     private val preferencesRepository: UserPreferencesRepository,
     private val updateManager: UpdateManager,
-    private val waitlistRuleDao: WaitlistRuleDao
+    private val waitlistRuleDao: WaitlistRuleDao,
+    private val storageManager: StorageManager
 ) : ViewModel() {
 
     val waitlistRules: StateFlow<List<WaitlistRule>> = waitlistRuleDao.getAllRules()
@@ -96,15 +102,34 @@ class HomeViewModel @Inject constructor(
         _addSheetState.value = AddSheetUiState.Loading
 
         viewModelScope.launch {
+            val existing = repository.findExistingByUrl(url)
             repository.fetchMetadata(url).fold(
                 onSuccess = { metadata ->
                     val isMobile = !networkMonitor.getCurrentState().isWifi
-                    _addSheetState.value = AddSheetUiState.MetadataLoaded(metadata, isMobile)
+                    _addSheetState.value = AddSheetUiState.MetadataLoaded(
+                        metadata = metadata,
+                        isMobileData = isMobile,
+                        duplicateItem = existing
+                    )
                 },
                 onFailure = { error ->
                     _addSheetState.value = AddSheetUiState.Error(error.message ?: "Failed to fetch link info")
                 }
             )
+        }
+    }
+
+    fun getLowStorageWarning(): String? {
+        val threshold = 500L * 1024 * 1024
+        val sdFree = storageManager.getSdCardFreeBytes()
+        val phoneFree = storageManager.getPhoneFreeBytes()
+        val sdLow = sdFree != null && sdFree in 1 until threshold
+        val phoneLow = phoneFree in 1 until threshold
+        return when {
+            sdLow && phoneLow -> "Both microSD and phone storage are running low on free space."
+            sdLow -> "Your microSD card has less than 500 MB free."
+            phoneLow -> "Your phone storage has less than 500 MB free."
+            else -> null
         }
     }
 
@@ -294,6 +319,10 @@ class HomeViewModel @Inject constructor(
 
     fun retryDownload(id: String) {
         viewModelScope.launch { repository.resumeDownload(id) }
+    }
+
+    fun retryAllFailed() {
+        viewModelScope.launch { repository.retryAllFailed() }
     }
 
     fun updateEngine() {
