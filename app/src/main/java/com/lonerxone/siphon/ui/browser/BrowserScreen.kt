@@ -4,6 +4,7 @@ import android.net.Uri
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import androidx.activity.compose.BackHandler
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -240,7 +242,7 @@ fun BrowserScreen(
         }
     }
 
-    // Leaving the tab forgets the page, the history and everything that was detected
+    // Keep the page, scroll position, and history alive when switching away from the Browser tab
     LaunchedEffect(visible) {
         val view = BrowserHolder.current()
         if (visible) {
@@ -249,7 +251,6 @@ fun BrowserScreen(
         } else {
             showFound = false
             toast = null
-            BrowserHolder.resetSession()
             view?.onPause()
             view?.pauseTimers()
         }
@@ -273,6 +274,7 @@ fun BrowserScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(DarkBackground)
+            .imePadding()
     ) {
         // address bar
         Column(modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 8.dp)) {
@@ -321,7 +323,45 @@ fun BrowserScreen(
                 factory = { ctx ->
                     val web = BrowserHolder.obtain(ctx)
                     (web.parent as? ViewGroup)?.removeView(web)
-                    web
+                    SwipeRefreshLayout(ctx).apply {
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                        setProgressBackgroundColorSchemeColor(android.graphics.Color.parseColor("#151518"))
+                        setColorSchemeColors(android.graphics.Color.WHITE)
+                        // Strictly allow pull to refresh ONLY when WebView is at scrollY == 0
+                        // and cannot scroll vertically up
+                        setOnChildScrollUpCallback { _, _ ->
+                            web.scrollY > 0 || web.canScrollVertically(-1)
+                        }
+                        if (web is SiphonWebView) {
+                            web.onTopStateChanged = { atTop ->
+                                isEnabled = atTop && !BrowserState.showStart
+                            }
+                        }
+                        setOnRefreshListener {
+                            web.reload()
+                            postDelayed({ isRefreshing = false }, 700)
+                        }
+                        addView(
+                            web,
+                            ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                        )
+                    }
+                },
+                update = { swipe ->
+                    val web = BrowserHolder.current()
+                    swipe.isEnabled = !BrowserState.showStart &&
+                        web != null &&
+                        web.scrollY <= 0 &&
+                        !web.canScrollVertically(-1)
+                    if (BrowserState.progress >= 100 && swipe.isRefreshing) {
+                        swipe.isRefreshing = false
+                    }
                 }
             )
 

@@ -168,7 +168,7 @@ object BrowserHolder {
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun createWebView(context: Context): WebView {
-        val view = WebView(context)
+        val view = SiphonWebView(context)
         view.setBackgroundColor(Color.BLACK)
 
         val s = view.settings
