@@ -20,14 +20,24 @@ import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import dagger.hilt.android.HiltAndroidApp
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import javax.inject.Inject
 
 @HiltAndroidApp
 class SiphonApp : Application(), ImageLoaderFactory {
+
+    companion object {
+        private val enginesReady = CompletableDeferred<Unit>()
+
+        suspend fun awaitEnginesReady(timeoutMs: Long = 15_000L) {
+            withTimeoutOrNull(timeoutMs) { enginesReady.await() }
+        }
+    }
 
     @Inject lateinit var downloadDao: DownloadDao
     @Inject lateinit var scheduler: WaitlistScheduler
@@ -74,6 +84,8 @@ class SiphonApp : Application(), ImageLoaderFactory {
                 Aria2c.getInstance().init(this@SiphonApp)
             } catch (e: Exception) {
                 Log.e("SiphonApp", "Failed to initialize native download engines", e)
+            } finally {
+                enginesReady.complete(Unit)
             }
 
             try {
