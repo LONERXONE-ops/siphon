@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.PowerManager
 import android.provider.Settings
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -66,6 +67,8 @@ import com.lonerxone.siphon.ui.components.SiphonPrimaryButton
 import com.lonerxone.siphon.ui.components.SiphonSecondaryButton
 import com.lonerxone.siphon.ui.components.describeSaveLocation
 import com.lonerxone.siphon.ui.components.formatFileSize
+import com.lonerxone.siphon.ui.components.formatTimeLeft
+import com.lonerxone.siphon.ui.components.formatTransferSpeed
 import com.lonerxone.siphon.ui.components.mediaKindOf
 import com.lonerxone.siphon.ui.components.openMedia
 import com.lonerxone.siphon.ui.components.pressable
@@ -366,7 +369,24 @@ fun HomeScreen(
             } else {
                 items(recentCompleted, key = { it.id }) { item ->
                     Column(modifier = Modifier.animateItem()) {
-                        RecentCompletedRow(item = item)
+                        RecentCompletedRow(
+                            item = item,
+                            onOpen = {
+                                item.finalUri?.let { uri ->
+                                    viewModel.verifyCompletedOrPrune(
+                                        id = item.id,
+                                        onPresent = { openMedia(context, uri, item.title) },
+                                        onMissing = {
+                                            Toast.makeText(
+                                                context,
+                                                "Removed because the file was deleted from storage",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    )
+                                }
+                            }
+                        )
                         Spacer(modifier = Modifier.height(10.dp))
                     }
                 }
@@ -479,11 +499,26 @@ private fun UpdateBanner(
                 when (state) {
                     is UpdateUiState.Downloading -> {
                         Text("Downloading update", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
-                        Text("${state.percent}%", fontSize = 12.sp, color = TextSecondary)
+                        val meta = listOf(
+                            "${state.percent}%",
+                            formatTransferSpeed(state.speedBps),
+                            formatTimeLeft(state.etaSeconds)
+                        ).filter { it.isNotBlank() }.joinToString("  •  ")
+                        Text(meta, fontSize = 12.sp, color = TextSecondary)
                     }
                     is UpdateUiState.Available -> {
                         Text("Update available", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
                         Text("Build ${state.buildNumber}  •  ${formatFileSize(state.sizeBytes)}", fontSize = 12.sp, color = TextSecondary)
+                        if (state.releaseNotes.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = state.releaseNotes,
+                                fontSize = 11.sp,
+                                color = TextMuted,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                     else -> {
                         Text("Update ready", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
@@ -695,8 +730,10 @@ private fun FailedDownloadCard(
 }
 
 @Composable
-fun RecentCompletedRow(item: DownloadItem) {
-    val context = LocalContext.current
+fun RecentCompletedRow(
+    item: DownloadItem,
+    onOpen: () -> Unit = {}
+) {
     val sizeBytes = maxOf(item.totalBytes, item.bytesDownloaded)
     val kind = mediaKindOf(item.formatLabel, item.title)
     val meta = listOf(
@@ -709,9 +746,7 @@ fun RecentCompletedRow(item: DownloadItem) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(enabled = item.finalUri != null) {
-                    item.finalUri?.let { openMedia(context, it, item.title) }
-                },
+                .clickable(enabled = item.finalUri != null, onClick = onOpen),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(

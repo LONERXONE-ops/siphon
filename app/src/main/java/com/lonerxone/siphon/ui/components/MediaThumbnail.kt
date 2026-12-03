@@ -5,7 +5,9 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
 import android.util.LruCache
+import android.util.Size
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -32,6 +34,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.imageLoader
+import coil.memory.MemoryCache
 import com.lonerxone.siphon.data.db.entity.DownloadItem
 import com.lonerxone.siphon.ui.theme.DarkElevated
 import com.lonerxone.siphon.ui.theme.DarkSurface
@@ -44,11 +48,52 @@ import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
 
-private val frameCache = LruCache<String, ImageBitmap>(48)
+private val frameCache = LruCache<String, ImageBitmap>(96)
 private val ThumbBrush = Brush.verticalGradient(listOf(DarkElevated, DarkSurface))
 
-// only two thumbnails are prepared at a time, so a long list never overloads the phone
-private val thumbnailPermits = Semaphore(2)
+// Four concurrent thumbnail decodes keep Library scrolling fast without overloading the phone
+private val thumbnailPermits = Semaphore(4)
+
+/**
+ * Evicts both in-memory and on-disk cached thumbnails for a deleted or missing item so ghost
+ * previews never linger after removing a file from SIPHON or from the phone's gallery.
+ */
+@OptIn(coil.annotation.ExperimentalCoilApi::class)
+fun evictThumbnail(context: Context, finalUri: String?, remoteThumbnailUrl: String? = null) {
+    if (!finalUri.isNullOrBlank()) {
+        frameCache.remove(finalUri)
+        try {
+            val file = File(File(context.cacheDir, "thumbs"), sha1(finalUri) + ".jpg")
+            if (file.exists()) file.delete()
+        } catch (_: Exception) {
+        }
+    }
+    if (!remoteThumbnailUrl.isNullOrBlank()) {
+        try {
+            val loader = context.imageLoader
+            loader.memoryCache?.remove(MemoryCache.Key(remoteThumbnailUrl))
+            loader.diskCache?.remove(remoteThumbnailUrl)
+        } catch (_: Exception) {
+        }
+    }
+}
+
+/**
+ * Deletes any leftover thumbnail JPEGs in cacheDir/thumbs whose source URI is no longer in the library.
+ */
+fun pruneOrphanThumbnails(context: Context, activeFinalUris: Set<String>) {
+    try {
+        val dir = File(context.cacheDir, "thumbs")
+        if (!dir.exists()) return
+        val keepNames = activeFinalUris.mapTo(HashSet(activeFinalUris.size)) { sha1(it) + ".jpg" }
+        dir.listFiles()?.forEach { file ->
+            if (file.isFile && file.name !in keepNames) {
+                file.delete()
+            }
+        }
+    } catch (_: Exception) {
+    }
+}
 
 /**
  * Shows a preview of the downloaded file (a video frame or the image itself),
@@ -59,11 +104,11 @@ private val thumbnailPermits = Semaphore(2)
 fun MediaThumbnail(item: DownloadItem, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val key = item.finalUri
-    var frame by remember(key) {
+    var frame by remember(item.id, key) {
         mutableStateOf<ImageBitmap?>(if (key != null) frameCache.get(key) else null)
     }
 
-    LaunchedEffect(key) {
+    LaunchedEffect(item.id, key) {
         if (key != null && frame == null) {
             val loaded = thumbnailPermits.withPermit {
                 withContext(Dispatchers.IO) { loadThumbnail(context, key) }
@@ -129,12 +174,31 @@ private fun loadThumbnail(context: Context, uriString: String): ImageBitmap? {
         if (cached != null) return cached.asImageBitmap()
     }
 
-    val bitmap = extractFrame(context, uriString) ?: decodeImage(context, uriString) ?: return null
+    val bitmap = loadPlatformThumbnail(context, uriString)
+        ?: extractFrame(context, uriString)
+        ?: decodeImage(context, uriString)
+        ?: return null
+
     try {
         FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.JPEG, 82, it) }
-    } catch (e: Exception) {
+    } catch (_: Exception) {
     }
     return bitmap.asImageBitmap()
+}
+
+/**
+ * Uses Android's hardware-accelerated MediaStore thumbnail loader first (much faster than
+ * opening MediaMetadataRetriever on every video, and naturally respects deleted/trashed state).
+ */
+private fun loadPlatformThumbnail(context: Context, uriString: String): Bitmap? {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+    return try {
+        val uri = Uri.parse(uriString)
+        if (uri.scheme != "content") return null
+        context.contentResolver.loadThumbnail(uri, Size(480, 320), null)
+    } catch (_: Exception) {
+        null
+    }
 }
 
 private fun extractFrame(context: Context, uriString: String): Bitmap? {
@@ -150,12 +214,12 @@ private fun extractFrame(context: Context, uriString: String): Bitmap? {
         } else {
             raw
         }
-    } catch (e: Exception) {
+    } catch (_: Exception) {
         null
     } finally {
         try {
             retriever.release()
-        } catch (e: Exception) {
+        } catch (_: Exception) {
         }
     }
 }
@@ -174,7 +238,7 @@ private fun decodeImage(context: Context, uriString: String): Bitmap? {
 
         val options = BitmapFactory.Options().apply { inSampleSize = sample }
         resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
-    } catch (e: Exception) {
+    } catch (_: Exception) {
         null
     }
 }

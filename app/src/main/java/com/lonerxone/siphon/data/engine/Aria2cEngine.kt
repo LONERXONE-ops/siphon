@@ -10,11 +10,10 @@ import com.lonerxone.siphon.data.engine.model.MediaMetadata
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.Request
 import java.io.File
 import java.io.IOException
-import java.net.HttpURLConnection
 import java.net.URI
-import java.net.URL
 import java.net.URLDecoder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.regex.Pattern
@@ -29,6 +28,7 @@ class Aria2cEngine @Inject constructor(
     override val engineType: EngineType = EngineType.ARIA2C
 
     private val activeStreams = ConcurrentHashMap<String, Boolean>() // downloadId -> isCancelled/isPaused
+    private val metadataCache = ConcurrentHashMap<String, Pair<Long, MediaMetadata>>()
 
     private val defaultUserAgent =
         "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
@@ -38,24 +38,15 @@ class Aria2cEngine @Inject constructor(
     private val audioExts = setOf("mp3", "m4a", "aac", "ogg", "opus", "wav", "flac")
 
     override suspend fun fetchMetadata(url: String): Result<MediaMetadata> = withContext(Dispatchers.IO) {
+        val cached = metadataCache[url]
+        if (cached != null && System.currentTimeMillis() - cached.first < 5L * 60 * 1000) {
+            return@withContext Result.success(cached.second)
+        }
         try {
-            var conn = open(url, "HEAD")
-            var code = conn.responseCode
-            if (code !in 200..299) {
-                // some servers refuse HEAD requests
-                conn.disconnect()
-                conn = open(url, "GET")
-                code = conn.responseCode
-            }
-            if (code !in 200..299) {
-                conn.disconnect()
-                throw IOException("Server returned HTTP $code")
-            }
-
-            val contentLength = conn.contentLengthLong
-            val contentType = (conn.contentType ?: "").substringBefore(";").trim().lowercase()
-            val disposition = conn.getHeaderField("Content-Disposition")
-            conn.disconnect()
+            val probeResult = probeDirect(url)
+            val contentLength = probeResult.contentLength
+            val contentType = probeResult.contentType
+            val disposition = probeResult.disposition
 
             if (contentType.startsWith("text/html")) {
                 throw IOException("This link is a web page, not a file")
@@ -79,19 +70,72 @@ class Aria2cEngine @Inject constructor(
                 isAudioOnly = kind == "AUDIO"
             )
 
-            Result.success(
-                MediaMetadata(
-                    url = url,
-                    title = filename,
-                    thumbnailUrl = if (kind == "IMAGE") url else null,
-                    durationSeconds = 0L,
-                    site = extractDomain(url),
-                    formats = listOf(format),
-                    isDirectFile = true
-                )
+            val metadata = MediaMetadata(
+                url = url,
+                title = filename,
+                thumbnailUrl = if (kind == "IMAGE") url else null,
+                durationSeconds = 0L,
+                site = extractDomain(url),
+                formats = listOf(format),
+                isDirectFile = true
             )
+            if (metadataCache.size > 100) metadataCache.clear()
+            metadataCache[url] = Pair(System.currentTimeMillis(), metadata)
+            Result.success(metadata)
         } catch (e: Exception) {
             Result.failure(Exception("Failed to inspect link: ${e.message}", e))
+        }
+    }
+
+    private class DirectProbe(
+        val contentLength: Long,
+        val contentType: String,
+        val disposition: String?
+    )
+
+    private fun buildProbeRequest(url: String, head: Boolean): Request {
+        val builder = Request.Builder()
+            .url(url)
+            .header("User-Agent", defaultUserAgent)
+            .header("Accept", "*/*")
+            .header("Accept-Encoding", "identity")
+        RequestHeaderRegistry.get(url)?.forEach { (name, value) ->
+            if (value.isNotBlank() &&
+                !name.equals("Accept-Encoding", ignoreCase = true) &&
+                !name.equals("Range", ignoreCase = true)
+            ) {
+                builder.header(name, value)
+            }
+        }
+        if (head) {
+            builder.head()
+        } else {
+            builder.header("Range", "bytes=0-0")
+        }
+        return builder.build()
+    }
+
+    /** Reuses HttpDownloader's HTTP/2 pooled client so inspecting warms the connection for downloading. */
+    private fun probeDirect(url: String): DirectProbe {
+        HttpDownloader.sharedClient.newCall(buildProbeRequest(url, head = true)).execute().use { resp ->
+            if (resp.isSuccessful) {
+                val len = resp.header("Content-Length")?.toLongOrNull() ?: -1L
+                val type = (resp.header("Content-Type") ?: "").substringBefore(";").trim().lowercase()
+                return DirectProbe(len, type, resp.header("Content-Disposition"))
+            }
+        }
+        HttpDownloader.sharedClient.newCall(buildProbeRequest(url, head = false)).execute().use { resp ->
+            if (!resp.isSuccessful && resp.code != 206) {
+                throw IOException("Server returned HTTP ${resp.code}")
+            }
+            val rangeTotal = if (resp.code == 206) {
+                (resp.header("Content-Range") ?: "").substringAfterLast('/').toLongOrNull() ?: -1L
+            } else {
+                -1L
+            }
+            val len = if (rangeTotal > 0L) rangeTotal else (resp.header("Content-Length")?.toLongOrNull() ?: resp.body?.contentLength() ?: -1L)
+            val type = (resp.header("Content-Type") ?: "").substringBefore(";").trim().lowercase()
+            return DirectProbe(len, type, resp.header("Content-Disposition"))
         }
     }
 
@@ -182,40 +226,6 @@ class Aria2cEngine @Inject constructor(
     }
 
     // ---------------------------------------------------------------- helpers
-
-    private fun open(url: String, method: String): HttpURLConnection {
-        var current = url
-        repeat(6) {
-            val conn = (URL(current).openConnection() as HttpURLConnection).apply {
-                requestMethod = method
-                connectTimeout = 15000
-                readTimeout = 30000
-                instanceFollowRedirects = false
-                setRequestProperty("User-Agent", defaultUserAgent)
-                setRequestProperty("Accept", "*/*")
-                setRequestProperty("Accept-Encoding", "identity")
-            }
-            RequestHeaderRegistry.get(url)?.forEach { (name, value) ->
-                if (value.isNotBlank() &&
-                    !name.equals("Accept-Encoding", ignoreCase = true) &&
-                    !name.equals("Range", ignoreCase = true)
-                ) {
-                    conn.setRequestProperty(name, value)
-                }
-            }
-
-            val code = conn.responseCode
-            if (code in 300..399) {
-                val location = conn.getHeaderField("Location")
-                conn.disconnect()
-                if (location.isNullOrBlank()) throw IOException("Redirect without a location")
-                current = URL(URL(current), location).toString()
-            } else {
-                return conn
-            }
-        }
-        throw IOException("Too many redirects")
-    }
 
     private fun sanitize(name: String): String {
         return name.replace(Regex("""[\\/:*?"<>|\n\r]"""), "_").trim().take(120)

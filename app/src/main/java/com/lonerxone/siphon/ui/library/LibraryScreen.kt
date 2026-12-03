@@ -1,5 +1,6 @@
 package com.lonerxone.siphon.ui.library
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -245,25 +246,52 @@ fun LibraryScreen(
                 items(items, key = { it.id }) { item ->
                     LibraryTile(
                         item = item,
+                        modifier = Modifier.animateItem(),
                         onOpen = {
                             val uri = item.finalUri
                             if (uri != null) {
-                                if (mediaKindOf(item.formatLabel, item.title) == "IMAGE") {
-                                    val images = items.filter {
-                                        mediaKindOf(it.formatLabel, it.title) == "IMAGE" && it.finalUri != null
+                                viewModel.verifyOrPrune(
+                                    id = item.id,
+                                    onPresent = {
+                                        if (mediaKindOf(item.formatLabel, item.title) == "IMAGE") {
+                                            val images = items.filter {
+                                                mediaKindOf(it.formatLabel, it.title) == "IMAGE" && it.finalUri != null
+                                            }
+                                            openImages(
+                                                context,
+                                                images.map { it.finalUri!! },
+                                                images.map { it.title },
+                                                images.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
+                                            )
+                                        } else {
+                                            openMedia(context, uri, item.title)
+                                        }
+                                    },
+                                    onMissing = {
+                                        Toast.makeText(
+                                            context,
+                                            "Removed because the file was deleted from storage",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
                                     }
-                                    openImages(
-                                        context,
-                                        images.map { it.finalUri!! },
-                                        images.map { it.title },
-                                        images.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
-                                    )
-                                } else {
-                                    openMedia(context, uri, item.title)
-                                }
+                                )
                             }
                         },
-                        onShare = { item.finalUri?.let { shareMedia(context, it, item.title) } },
+                        onShare = {
+                            item.finalUri?.let { uri ->
+                                viewModel.verifyOrPrune(
+                                    id = item.id,
+                                    onPresent = { shareMedia(context, uri, item.title) },
+                                    onMissing = {
+                                        Toast.makeText(
+                                            context,
+                                            "Removed because the file was deleted from storage",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                )
+                            }
+                        },
                         onRename = {
                             pendingRename = item
                             renameText = item.title
@@ -383,6 +411,7 @@ fun FilterPill(
 @Composable
 private fun LibraryTile(
     item: DownloadItem,
+    modifier: Modifier = Modifier,
     onOpen: () -> Unit,
     onShare: () -> Unit,
     onRename: () -> Unit,
@@ -397,7 +426,7 @@ private fun LibraryTile(
     ).filter { it.isNotBlank() }.joinToString("  •  ")
 
     Column(
-        modifier = Modifier
+        modifier = modifier
             .clip(RoundedCornerShape(18.dp))
             .background(DarkSurface)
             .border(1.dp, DarkBorder, RoundedCornerShape(18.dp))

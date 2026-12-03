@@ -72,6 +72,26 @@ class LibraryViewModel @Inject constructor(
             }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    init {
+        syncLibraryWithStorage()
+    }
+
+    fun syncLibraryWithStorage(force: Boolean = false) {
+        viewModelScope.launch {
+            repository.pruneMissingCompletedFiles(force = force)
+        }
+    }
+
+    fun verifyOrPrune(id: String, onPresent: () -> Unit, onMissing: () -> Unit) {
+        viewModelScope.launch {
+            if (repository.verifyFileExistsOrPrune(id)) {
+                onPresent()
+            } else {
+                onMissing()
+            }
+        }
+    }
+
     fun onSearchQueryChanged(query: String) {
         _searchQuery.value = query
     }

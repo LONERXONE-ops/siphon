@@ -52,6 +52,12 @@ interface DownloadDao {
     @Query("SELECT * FROM download_items WHERE status = 'COMPLETED' ORDER BY completedAt DESC")
     fun getAllCompleted(): Flow<List<DownloadItem>>
 
+    @Query("SELECT * FROM download_items WHERE status = 'COMPLETED'")
+    suspend fun getCompletedOnce(): List<DownloadItem>
+
+    @Query("DELETE FROM download_items WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<String>)
+
     @Query("SELECT * FROM download_items WHERE id = :id")
     suspend fun getById(id: String): DownloadItem?
 

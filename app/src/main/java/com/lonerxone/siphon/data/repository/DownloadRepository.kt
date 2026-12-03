@@ -62,4 +62,10 @@ interface DownloadRepository {
     suspend fun normalizeStuckDownloads()
 
     suspend fun getDownloadById(id: String): DownloadItem?
+
+    /** Removes completed entries whose files were deleted or trashed outside SIPHON (e.g. in Gallery). */
+    suspend fun pruneMissingCompletedFiles(force: Boolean = false): Int
+
+    /** Verifies whether a completed item's file still exists; if missing, prunes it and its cached thumbnail. */
+    suspend fun verifyFileExistsOrPrune(id: String): Boolean
 }

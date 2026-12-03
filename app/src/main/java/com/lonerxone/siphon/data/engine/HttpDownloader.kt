@@ -1,6 +1,7 @@
 package com.lonerxone.siphon.data.engine
 
 import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
@@ -68,16 +69,21 @@ private class RateLimiter(speedLimitKbps: Long) {
  */
 object HttpDownloader {
 
-    private const val MIN_PARALLEL_BYTES = 1L * 1024 * 1024
-    private const val BUFFER_BYTES = 128 * 1024
+    private const val MIN_PARALLEL_BYTES = 512L * 1024
+    private const val BUFFER_BYTES = 256 * 1024
     private const val DEFAULT_AGENT =
         "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
 
-    private val client: OkHttpClient by lazy {
+    internal val sharedClient: OkHttpClient by lazy {
+        val dispatcher = Dispatcher().apply {
+            maxRequests = 64
+            maxRequestsPerHost = 16
+        }
         OkHttpClient.Builder()
-            .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
+            .dispatcher(dispatcher)
+            .connectionPool(ConnectionPool(24, 5, TimeUnit.MINUTES))
             .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
-            .connectTimeout(20, TimeUnit.SECONDS)
+            .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(45, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
             .followRedirects(true)
@@ -85,6 +91,8 @@ object HttpDownloader {
             .retryOnConnectionFailure(true)
             .build()
     }
+
+    private val client: OkHttpClient get() = sharedClient
 
     private class Probe(
         val finalUrl: String,
@@ -251,6 +259,7 @@ object HttpDownloader {
                     var done = startAt
                     var lastTick = System.currentTimeMillis()
                     var lastBytes = done
+                    var smoothSpeed = 0L
 
                     val input = resp.body?.byteStream() ?: throw IOException("Empty response body")
                     input.use { stream ->
@@ -269,8 +278,9 @@ object HttpDownloader {
 
                                 val now = System.currentTimeMillis()
                                 if (now - lastTick >= 250L) {
-                                    val speed = ((done - lastBytes) * 1000L) / maxOf(1L, now - lastTick)
-                                    onProgress(done, total, speed)
+                                    val instant = ((done - lastBytes) * 1000L) / maxOf(1L, now - lastTick)
+                                    smoothSpeed = if (smoothSpeed == 0L) instant else (instant * 35 + smoothSpeed * 65) / 100
+                                    onProgress(done, total, smoothSpeed)
                                     lastTick = now
                                     lastBytes = done
                                 }
@@ -426,6 +436,7 @@ object HttpDownloader {
             var lastTick = System.currentTimeMillis()
             var lastBytes = (0 until parts).sumOf { done.get(it) }
             var lastSave = lastTick
+            var smoothSpeed = 0L
 
             while (futures.any { !it.isDone } && failure.get() == null) {
                 Thread.sleep(250)
@@ -433,8 +444,9 @@ object HttpDownloader {
 
                 val now = System.currentTimeMillis()
                 val soFar = (0 until parts).sumOf { done.get(it) }
-                val speed = ((soFar - lastBytes) * 1000L) / maxOf(1L, now - lastTick)
-                onProgress(soFar, total, speed)
+                val instant = ((soFar - lastBytes) * 1000L) / maxOf(1L, now - lastTick)
+                smoothSpeed = if (smoothSpeed == 0L) instant else (instant * 35 + smoothSpeed * 65) / 100
+                onProgress(soFar, total, smoothSpeed)
                 lastTick = now
                 lastBytes = soFar
 

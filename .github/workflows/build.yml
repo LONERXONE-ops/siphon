@@ -54,5 +54,6 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           cp app/build/outputs/apk/release/app-release.apk siphon-${{ github.run_number }}.apk
+          NOTES="$(git log -1 --pretty=%B)"
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest siphon-${{ github.run_number }}.apk --title "SIPHON build ${{ github.run_number }}" --notes "Automated build ${{ github.run_number }}" --target ${{ github.sha }}
+          gh release create latest siphon-${{ github.run_number }}.apk --title "SIPHON build ${{ github.run_number }}" --notes "${NOTES:-Automated build ${{ github.run_number }}}" --target ${{ github.sha }}

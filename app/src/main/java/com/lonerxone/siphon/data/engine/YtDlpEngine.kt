@@ -57,16 +57,24 @@ class YtDlpEngine @Inject constructor(
     private val pausedIds = ConcurrentHashMap.newKeySet<String>()
     private val metadataCache = ConcurrentHashMap<String, Pair<Long, MediaMetadata>>()
 
+    private val sizeRegex = Regex("""of\s+~?\s*([\d.]+)\s*([KMGT]?i?B)""")
+    private val speedRegex = Regex("""at\s+([\d.]+)\s*([KMGT]?i?B)/s""")
+    private val ariaRegex = Regex("""([\d.]+)([KMGT]?i?B)/([\d.]+)([KMGT]?i?B)\((\d+)%\).*?DL:([\d.]+)([KMGT]?i?B)""")
+    private val intermediateFileRegex = Regex("""\.f[\w-]+\.\w+$""")
+
     // ---------------------------------------------------------------- metadata
 
     override suspend fun fetchMetadata(url: String): Result<MediaMetadata> {
-        // the same link inspected again within 5 minutes is answered instantly
+        // The same link inspected again within 10 minutes is answered instantly
         val cached = metadataCache[url]
-        if (cached != null && System.currentTimeMillis() - cached.first < 5L * 60 * 1000) {
+        if (cached != null && System.currentTimeMillis() - cached.first < 10L * 60 * 1000) {
             return Result.success(cached.second)
         }
         val result = fetchMetadataUncached(url)
-        result.getOrNull()?.let { metadataCache[url] = Pair(System.currentTimeMillis(), it) }
+        result.getOrNull()?.let {
+            if (metadataCache.size > 100) metadataCache.clear()
+            metadataCache[url] = Pair(System.currentTimeMillis(), it)
+        }
         return result
     }
 
@@ -141,7 +149,7 @@ class YtDlpEngine @Inject constructor(
             addOption("--dump-single-json")
             addOption("--no-playlist")
             addOption("--no-warnings")
-            addOption("--socket-timeout", "20")
+            addOption("--socket-timeout", "15")
             addOption("--force-ipv4")
         }
         val response = YoutubeDL.getInstance().execute(
@@ -165,7 +173,7 @@ class YtDlpEngine @Inject constructor(
             addOption("--dump-single-json")
             addOption("--no-playlist")
             addOption("--no-warnings")
-            addOption("--socket-timeout", "20")
+            addOption("--socket-timeout", "15")
             addOption("--force-ipv4")
             addOption("--extractor-args", "youtube:player_client=$client")
         }
@@ -608,7 +616,7 @@ class YtDlpEngine @Inject constructor(
                 val segs = request.segmentCount.coerceIn(1, 8)
                 addOption("--load-info-json", infoFile.absolutePath)
                 addOption("--downloader", "libaria2c.so")
-                addOption("--external-downloader-args", "aria2c:-x $segs -s $segs -k 1M --min-split-size=1M --file-allocation=none")
+                addOption("--external-downloader-args", "aria2c:-x $segs -s $segs -k 1M --min-split-size=1M --file-allocation=none --max-tries=5 --retry-wait=1")
             }
 
             val outTemplate = File(request.outputDir, "%(title).100s [%(id)s].%(ext)s").absolutePath
@@ -618,8 +626,10 @@ class YtDlpEngine @Inject constructor(
             addOption("-c")
             addOption("--retries", "10")
             addOption("--fragment-retries", "10")
-            addOption("--socket-timeout", "30")
+            addOption("--socket-timeout", "25")
             addOption("--concurrent-fragments", "16")
+            addOption("--buffer-size", "64K")
+            addOption("--http-chunk-size", "10M")
             addOption("--force-ipv4")
             addOption("--add-metadata")
             addOption("--no-mtime")
@@ -659,9 +669,9 @@ class YtDlpEngine @Inject constructor(
                 }
                 return (v * mul).toLong()
             }
-            val sizeMatch = Regex("""of\s+~?\s*([\d.]+)\s*([KMGT]?i?B)""").find(text)
-            val speedMatch = Regex("""at\s+([\d.]+)\s*([KMGT]?i?B)/s""").find(text)
-            val ariaMatch = Regex("""([\d.]+)([KMGT]?i?B)/([\d.]+)([KMGT]?i?B)\((\d+)%\).*?DL:([\d.]+)([KMGT]?i?B)""").find(text)
+            val sizeMatch = sizeRegex.find(text)
+            val speedMatch = speedRegex.find(text)
+            val ariaMatch = ariaRegex.find(text)
 
             var sizeBytes = sizeMatch?.let { toBytes(it.groupValues[1], it.groupValues[2]) } ?: 0L
             var speedBytes = speedMatch?.let { toBytes(it.groupValues[1], it.groupValues[2]) } ?: 0L
@@ -681,14 +691,13 @@ class YtDlpEngine @Inject constructor(
             )
         }
 
-        val intermediate = Regex("""\.f[\w-]+\.\w+$""")
         val files = request.outputDir.listFiles { file ->
             file.isFile &&
                 !file.name.endsWith(".part") &&
                 !file.name.endsWith(".ytdl") &&
                 !file.name.endsWith(".temp") &&
                 !file.name.endsWith(".aria2") &&
-                !intermediate.containsMatchIn(file.name)
+                !intermediateFileRegex.containsMatchIn(file.name)
         }
         return files?.maxByOrNull { it.lastModified() }
             ?: throw IllegalStateException("Download finished but the output file was not found")

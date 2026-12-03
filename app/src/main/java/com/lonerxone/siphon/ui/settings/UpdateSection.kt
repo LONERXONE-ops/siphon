@@ -31,6 +31,8 @@ import com.lonerxone.siphon.ui.components.ExpandableCard
 import com.lonerxone.siphon.ui.components.SiphonPrimaryButton
 import com.lonerxone.siphon.ui.components.SiphonSecondaryButton
 import com.lonerxone.siphon.ui.components.formatFileSize
+import com.lonerxone.siphon.ui.components.formatTimeLeft
+import com.lonerxone.siphon.ui.components.formatTransferSpeed
 import com.lonerxone.siphon.ui.theme.AccentError
 import com.lonerxone.siphon.ui.theme.AccentSuccess
 import com.lonerxone.siphon.ui.theme.AccentWarning
@@ -111,10 +113,18 @@ fun UpdateSection(viewModel: UpdateViewModel = hiltViewModel()) {
                     fontSize = 12.sp,
                     color = TextSecondary
                 )
+                if (s.releaseNotes.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = s.releaseNotes,
+                        fontSize = 12.sp,
+                        color = TextPrimary
+                    )
+                }
                 if (s.metered) {
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "You're on a metered connection. Wi-Fi is recommended.",
+                        text = "You're on a metered connection. WiFi is recommended.",
                         fontSize = 12.sp,
                         color = AccentWarning
                     )
@@ -138,6 +148,18 @@ fun UpdateSection(viewModel: UpdateViewModel = hiltViewModel()) {
             }
 
             is UpdateUiState.Downloading -> {
+                val metaParts = listOf(
+                    "${s.percent}%",
+                    if (s.totalBytes > 0L) "${formatFileSize(s.downloadedBytes)} / ${formatFileSize(s.totalBytes)}" else "",
+                    formatTransferSpeed(s.speedBps),
+                    formatTimeLeft(s.etaSeconds)
+                ).filter { it.isNotBlank() }.joinToString("  •  ")
+                Text(
+                    text = metaParts,
+                    fontSize = 12.sp,
+                    color = TextSecondary
+                )
+                Spacer(modifier = Modifier.height(8.dp))
                 LinearProgressIndicator(
                     progress = { s.percent / 100f },
                     modifier = Modifier.fillMaxWidth(),

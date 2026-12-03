@@ -347,4 +347,14 @@ class HomeViewModel @Inject constructor(
     fun dismissSheet() {
         _addSheetState.value = AddSheetUiState.Idle
     }
+
+    fun verifyCompletedOrPrune(id: String, onPresent: () -> Unit, onMissing: () -> Unit) {
+        viewModelScope.launch {
+            if (repository.verifyFileExistsOrPrune(id)) {
+                onPresent()
+            } else {
+                onMissing()
+            }
+        }
+    }
 }

@@ -141,7 +141,7 @@ class StorageManagerImpl @Inject constructor(
 
             inputStream.use { inp ->
                 outputStream.use { out ->
-                    val buffer = ByteArray(512 * 1024)
+                    val buffer = ByteArray(1024 * 1024)
                     var read: Int
                     var lastReport = 0L
                     while (inp.read(buffer).also { read = it } != -1) {
@@ -210,7 +210,7 @@ class StorageManagerImpl @Inject constructor(
                 val output = resolver.openOutputStream(uri)
                     ?: throw IOException("Could not open the new file for writing")
                 output.use { out ->
-                    val buffer = ByteArray(512 * 1024)
+                    val buffer = ByteArray(1024 * 1024)
                     while (true) {
                         val read = input.read(buffer)
                         if (read == -1) break
@@ -240,18 +240,28 @@ class StorageManagerImpl @Inject constructor(
     private fun getMimeType(fileName: String): String {
         val ext = fileName.substringAfterLast('.', "").lowercase()
         return when (ext) {
-            "mp4" -> "video/mp4"
+            "mp4", "m4v" -> "video/mp4"
             "mkv" -> "video/x-matroska"
             "webm" -> "video/webm"
+            "mov" -> "video/quicktime"
+            "avi" -> "video/x-msvideo"
             "mp3" -> "audio/mpeg"
             "m4a" -> "audio/mp4"
+            "aac" -> "audio/aac"
+            "ogg" -> "audio/ogg"
             "opus" -> "audio/opus"
+            "wav" -> "audio/wav"
             "flac" -> "audio/flac"
             "pdf" -> "application/pdf"
             "zip" -> "application/zip"
             "apk" -> "application/vnd.android.package-archive"
             "jpg", "jpeg" -> "image/jpeg"
             "png" -> "image/png"
+            "webp" -> "image/webp"
+            "gif" -> "image/gif"
+            "avif" -> "image/avif"
+            "heic" -> "image/heic"
+            "svg" -> "image/svg+xml"
             else -> "application/octet-stream"
         }
     }

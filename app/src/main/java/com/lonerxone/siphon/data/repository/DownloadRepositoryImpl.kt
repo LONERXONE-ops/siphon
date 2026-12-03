@@ -2,6 +2,11 @@ package com.lonerxone.siphon.data.repository
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.DocumentsContract
+import android.provider.MediaStore
+import androidx.documentfile.provider.DocumentFile
 import com.lonerxone.siphon.data.datastore.UserPreferencesRepository
 import com.lonerxone.siphon.data.db.dao.DownloadDao
 import com.lonerxone.siphon.data.db.entity.DownloadItem
@@ -10,10 +15,13 @@ import com.lonerxone.siphon.data.db.entity.EngineType
 import com.lonerxone.siphon.data.engine.DownloadEngineRouter
 import com.lonerxone.siphon.data.engine.PageMediaFinder
 import com.lonerxone.siphon.data.engine.model.MediaMetadata
+import com.lonerxone.siphon.data.logging.AppLogger
 import com.lonerxone.siphon.data.network.NetworkMonitor
 import com.lonerxone.siphon.data.storage.StorageManager
 import com.lonerxone.siphon.data.storage.StorageStatus
 import com.lonerxone.siphon.service.DownloadService
+import com.lonerxone.siphon.ui.components.evictThumbnail
+import com.lonerxone.siphon.ui.components.pruneOrphanThumbnails
 import com.yausername.youtubedl_android.YoutubeDL
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
@@ -21,8 +29,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileNotFoundException
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -44,6 +55,10 @@ class DownloadRepositoryImpl @Inject constructor(
     override val waitlistDownloads: Flow<List<DownloadItem>> = downloadDao.getWaitlistDownloads()
     override val recentCompleted: Flow<List<DownloadItem>> = downloadDao.getRecentCompleted()
     override val allCompleted: Flow<List<DownloadItem>> = downloadDao.getAllCompleted()
+
+    private val pruneMutex = Mutex()
+    @Volatile
+    private var lastPruneAtMs: Long = 0L
 
     init {
         // Wire scheduler dispatch callback to start service
@@ -285,6 +300,7 @@ class DownloadRepositoryImpl @Inject constructor(
                 val f = File(item.stagingPath)
                 if (f.exists()) f.delete()
             }
+            evictThumbnail(context, item.finalUri, item.thumbnailUrl)
             downloadDao.deleteById(id)
         }
     }
@@ -297,9 +313,9 @@ class DownloadRepositoryImpl @Inject constructor(
         // Best-effort rename on the underlying SAF document when supported
         item.finalUri?.let { uriStr ->
             try {
-                val uri = android.net.Uri.parse(uriStr)
-                if (android.provider.DocumentsContract.isDocumentUri(context, uri)) {
-                    android.provider.DocumentsContract.renameDocument(context.contentResolver, uri, cleaned)
+                val uri = Uri.parse(uriStr)
+                if (DocumentsContract.isDocumentUri(context, uri)) {
+                    DocumentsContract.renameDocument(context.contentResolver, uri, cleaned)
                 }
             } catch (_: Exception) {
             }
@@ -308,7 +324,13 @@ class DownloadRepositoryImpl @Inject constructor(
     }
 
     override suspend fun findExistingByUrl(url: String): DownloadItem? = withContext(Dispatchers.IO) {
-        downloadDao.findByUrl(url.trim())
+        val existing = downloadDao.findByUrl(url.trim()) ?: return@withContext null
+        if (existing.status == DownloadStatus.COMPLETED && !isUriAvailable(existing.finalUri)) {
+            evictThumbnail(context, existing.finalUri, existing.thumbnailUrl)
+            downloadDao.deleteById(existing.id)
+            return@withContext null
+        }
+        existing
     }
 
     override suspend fun retryAllFailed() = withContext(Dispatchers.IO) {
@@ -343,16 +365,176 @@ class DownloadRepositoryImpl @Inject constructor(
         return downloadDao.getById(id)
     }
 
+    override suspend fun pruneMissingCompletedFiles(force: Boolean): Int = withContext(Dispatchers.IO) {
+        pruneMutex.withLock {
+            val now = System.currentTimeMillis()
+            if (!force && now - lastPruneAtMs < 350L) return@withLock 0
+            lastPruneAtMs = now
+
+            val completed = downloadDao.getCompletedOnce()
+            if (completed.isEmpty()) {
+                pruneOrphanThumbnails(context, emptySet())
+                return@withLock 0
+            }
+
+            val missingItems = mutableListOf<DownloadItem>()
+            val survivingUris = HashSet<String>(completed.size)
+
+            for (item in completed) {
+                val uriStr = item.finalUri
+                if (isUriAvailable(uriStr)) {
+                    if (!uriStr.isNullOrBlank()) survivingUris.add(uriStr)
+                } else {
+                    missingItems.add(item)
+                }
+            }
+
+            if (missingItems.isNotEmpty()) {
+                missingItems.forEach { item ->
+                    evictThumbnail(context, item.finalUri, item.thumbnailUrl)
+                }
+                // SQLite bind parameter limit safety: delete in chunks of 200
+                missingItems.map { it.id }.chunked(200).forEach { chunk ->
+                    downloadDao.deleteByIds(chunk)
+                }
+                AppLogger.log("GALLERY_SYNC", "Pruned ${missingItems.size} deleted item(s) and thumbnails")
+            }
+
+            pruneOrphanThumbnails(context, survivingUris)
+            missingItems.size
+        }
+    }
+
+    override suspend fun verifyFileExistsOrPrune(id: String): Boolean = withContext(Dispatchers.IO) {
+        val item = downloadDao.getById(id) ?: return@withContext false
+        if (item.status != DownloadStatus.COMPLETED) return@withContext true
+        if (isUriAvailable(item.finalUri)) return@withContext true
+
+        evictThumbnail(context, item.finalUri, item.thumbnailUrl)
+        downloadDao.deleteById(id)
+        AppLogger.log("GALLERY_SYNC", "Removed missing item on open: ${item.title}")
+        false
+    }
+
+    private fun isUriAvailable(uriString: String?): Boolean {
+        if (uriString.isNullOrBlank()) return false
+        val uri = try {
+            Uri.parse(uriString)
+        } catch (_: Exception) {
+            return false
+        }
+
+        val isMediaStore = uri.scheme == "content" && uri.authority == MediaStore.AUTHORITY
+        val isSafDocument = uri.scheme == "content" && DocumentsContract.isDocumentUri(context, uri)
+
+        // Never wipe removable SD card entries if the card is temporarily unmounted
+        val isRemovableSdUri = isSafDocument &&
+            uri.authority == "com.android.externalstorage.documents" &&
+            !uriString.contains("primary", ignoreCase = true)
+        if (isRemovableSdUri && !storageManager.isSdCardMounted()) {
+            return true
+        }
+
+        if (isMediaStore) {
+            val projection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                arrayOf(
+                    MediaStore.MediaColumns._ID,
+                    MediaStore.MediaColumns.SIZE,
+                    MediaStore.MediaColumns.IS_TRASHED
+                )
+            } else {
+                arrayOf(
+                    MediaStore.MediaColumns._ID,
+                    MediaStore.MediaColumns.SIZE
+                )
+            }
+
+            var rowFound = false
+            var trashed = false
+            var cursorSize = -1L
+
+            try {
+                context.contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        rowFound = true
+                        val sizeIdx = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
+                        if (sizeIdx >= 0) {
+                            cursorSize = cursor.getLong(sizeIdx)
+                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            val trashIdx = cursor.getColumnIndex(MediaStore.MediaColumns.IS_TRASHED)
+                            if (trashIdx >= 0 && cursor.getInt(trashIdx) == 1) {
+                                trashed = true
+                            }
+                        }
+                    }
+                }
+            } catch (_: SecurityException) {
+                return false
+            } catch (_: IllegalArgumentException) {
+                return false
+            } catch (_: Exception) {
+                // Fall through to descriptor verification
+            }
+
+            if (!rowFound || trashed) return false
+
+            return try {
+                context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
+                    val afdLen = afd.length
+                    // If both MediaStore and descriptor agree the file is 0 bytes, it is empty/deleted
+                    !(afdLen == 0L && cursorSize <= 0L)
+                } ?: false
+            } catch (_: FileNotFoundException) {
+                false
+            } catch (_: SecurityException) {
+                false
+            } catch (_: Exception) {
+                cursorSize != 0L
+            }
+        }
+
+        if (uri.scheme == "file") {
+            val path = uri.path ?: return false
+            val file = File(path)
+            return file.exists() && file.length() > 0L
+        }
+
+        if (isSafDocument) {
+            return try {
+                val doc = DocumentFile.fromSingleUri(context, uri)
+                if (doc != null && !doc.exists()) {
+                    false
+                } else {
+                    context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { true } ?: false
+                }
+            } catch (_: FileNotFoundException) {
+                false
+            } catch (_: SecurityException) {
+                false
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        return try {
+            context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { true } ?: false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     private fun deleteFinalFile(uriString: String?) {
         if (uriString.isNullOrBlank()) return
         try {
-            val uri = android.net.Uri.parse(uriString)
-            if (android.provider.DocumentsContract.isDocumentUri(context, uri)) {
-                android.provider.DocumentsContract.deleteDocument(context.contentResolver, uri)
+            val uri = Uri.parse(uriString)
+            if (DocumentsContract.isDocumentUri(context, uri)) {
+                DocumentsContract.deleteDocument(context.contentResolver, uri)
             } else {
                 context.contentResolver.delete(uri, null, null)
+                context.contentResolver.notifyChange(uri, null)
             }
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             // The file may already be gone, or Android refuses to delete a file we do not own
         }
     }

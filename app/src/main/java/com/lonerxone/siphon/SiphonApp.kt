@@ -13,6 +13,7 @@ import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.lonerxone.siphon.data.db.dao.DownloadDao
 import com.lonerxone.siphon.data.logging.AppLogger
+import com.lonerxone.siphon.data.repository.DownloadRepository
 import com.lonerxone.siphon.data.repository.WaitlistScheduler
 import com.lonerxone.siphon.data.update.UpdateManager
 import com.yausername.aria2c.Aria2c
@@ -25,7 +26,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 
 @HiltAndroidApp
@@ -40,6 +44,7 @@ class SiphonApp : Application(), ImageLoaderFactory {
     }
 
     @Inject lateinit var downloadDao: DownloadDao
+    @Inject lateinit var downloadRepository: DownloadRepository
     @Inject lateinit var scheduler: WaitlistScheduler
     @Inject lateinit var updateManager: UpdateManager
 
@@ -79,6 +84,15 @@ class SiphonApp : Application(), ImageLoaderFactory {
         // Initialize heavy native engines off the main thread for fast cold startup
         CoroutineScope(Dispatchers.IO).launch {
             try {
+                downloadDao.normalizeStuckDownloads()
+                downloadRepository.pruneMissingCompletedFiles(force = true)
+                scheduler.startListening()
+                updateManager.check(autoDownload = true)
+            } catch (e: Exception) {
+                Log.e("SiphonApp", "Error during startup sync", e)
+            }
+
+            try {
                 YoutubeDL.getInstance().init(this@SiphonApp)
                 FFmpeg.getInstance().init(this@SiphonApp)
                 Aria2c.getInstance().init(this@SiphonApp)
@@ -89,16 +103,12 @@ class SiphonApp : Application(), ImageLoaderFactory {
             }
 
             try {
-                downloadDao.normalizeStuckDownloads()
-                scheduler.startListening()
-                updateManager.check(autoDownload = true)
                 warmUpEngine()
+                autoUpdateEngine()
             } catch (e: Exception) {
-                Log.e("SiphonApp", "Error during startup initialization", e)
+                Log.e("SiphonApp", "Error during engine warmup", e)
             }
         }
-
-        autoUpdateEngine()
     }
 
     /**
@@ -141,6 +151,10 @@ class SiphonApp : Application(), ImageLoaderFactory {
 
     override fun newImageLoader(): ImageLoader {
         val client = OkHttpClient.Builder()
+            .connectionPool(ConnectionPool(12, 5, TimeUnit.MINUTES))
+            .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
             .addInterceptor { chain ->
                 val request = chain.request().newBuilder()
                     .header(
@@ -154,12 +168,12 @@ class SiphonApp : Application(), ImageLoaderFactory {
 
         return ImageLoader.Builder(this)
             .okHttpClient(client)
-            .crossfade(true)
-            .memoryCache { MemoryCache.Builder(this).maxSizePercent(0.20).build() }
+            .crossfade(180)
+            .memoryCache { MemoryCache.Builder(this).maxSizePercent(0.25).build() }
             .diskCache {
                 DiskCache.Builder()
                     .directory(cacheDir.resolve("images"))
-                    .maxSizePercent(0.02)
+                    .maxSizePercent(0.03)
                     .build()
             }
             .build()
