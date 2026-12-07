@@ -120,6 +120,9 @@ class DownloadService : Service() {
             var knownTotalBytes = item.totalBytes
             var highestPct = item.progress.coerceIn(0f, 96f)
             var lastNotificationAt = 0L
+            var lastWrittenPct = -1f
+            var lastWrittenDone = -1L
+            var lastWrittenSpeed = -1L
 
             val progressWriter = serviceScope.launch {
                 for (p in progressChannel) {
@@ -131,14 +134,23 @@ class DownloadService : Service() {
                     } else {
                         p.bytesDownloaded.coerceAtLeast(0L)
                     }
-                    downloadDao.updateProgress(
-                        id = item.id,
-                        bytes = safeDone,
-                        total = knownTotalBytes,
-                        progress = safePct,
-                        speed = p.speedBps.coerceAtLeast(0L),
-                        eta = p.etaSeconds.coerceAtLeast(0L)
-                    )
+                    val safeSpeed = p.speedBps.coerceAtLeast(0L)
+                    val changed = kotlin.math.abs(safePct - lastWrittenPct) >= 0.2f ||
+                        safeDone != lastWrittenDone ||
+                        safeSpeed != lastWrittenSpeed
+                    if (changed) {
+                        lastWrittenPct = safePct
+                        lastWrittenDone = safeDone
+                        lastWrittenSpeed = safeSpeed
+                        downloadDao.updateProgress(
+                            id = item.id,
+                            bytes = safeDone,
+                            total = knownTotalBytes,
+                            progress = safePct,
+                            speed = safeSpeed,
+                            eta = p.etaSeconds.coerceAtLeast(0L)
+                        )
+                    }
                     val now = System.currentTimeMillis()
                     if (now - lastNotificationAt >= 450L || safePct >= 96f) {
                         lastNotificationAt = now
@@ -148,7 +160,7 @@ class DownloadService : Service() {
                             etaFormatted = p.formattedEta
                         )
                     }
-                    delay(140L)
+                    delay(100L)
                 }
             }
 

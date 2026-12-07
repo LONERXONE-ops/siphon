@@ -2,7 +2,6 @@ package com.lonerxone.siphon.ui.home.components
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,9 +40,7 @@ import com.lonerxone.siphon.ui.components.SiphonCard
 import com.lonerxone.siphon.ui.components.formatFileSize
 import com.lonerxone.siphon.ui.components.formatTimeLeft
 import com.lonerxone.siphon.ui.components.formatTransferSpeed
-import com.lonerxone.siphon.ui.theme.AccentInfo
 import com.lonerxone.siphon.ui.theme.AccentWarning
-import com.lonerxone.siphon.ui.theme.DarkBorder
 import com.lonerxone.siphon.ui.theme.DarkElevated
 import com.lonerxone.siphon.ui.theme.SiphonMotion
 import com.lonerxone.siphon.ui.theme.TextMuted
@@ -69,7 +66,7 @@ fun ActiveDownloadCard(
     val displayPercent = item.progress.coerceIn(0f, 100f)
     val animatedRing by animateFloatAsState(
         targetValue = (displayPercent / 100f).coerceIn(0f, 1f),
-        animationSpec = SiphonMotion.fastTween(220),
+        animationSpec = SiphonMotion.fastTween(160),
         label = "ringProgress"
     )
 
@@ -77,7 +74,7 @@ fun ActiveDownloadCard(
         item.status == DownloadStatus.PAUSED_BY_USER -> "Paused by you"
         item.status == DownloadStatus.PAUSED_NO_WIFI -> item.errorMessage?.takeIf { it.isNotBlank() } ?: "Waiting for WiFi"
         item.status == DownloadStatus.PAUSED_NO_STORAGE -> "Storage low"
-        isMoving -> "Saving to storage..."
+        isMoving -> "Saving file..."
         isMerging -> "Merging audio..."
         isConnecting -> "Connecting..."
         isRunning -> "Downloading"
@@ -88,17 +85,13 @@ fun ActiveDownloadCard(
         .filter { it.isNotBlank() }
         .joinToString("  •  ")
 
-    SiphonCard(
-        modifier = modifier.fillMaxWidth(),
-        borderColor = if (isRunning || isMoving) Color(0xFF343442) else DarkBorder
-    ) {
+    SiphonCard(modifier = modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.Top) {
             // Thumbnail with dark scrim + synced animated progress ring + pause/resume control
             Box(
                 modifier = Modifier
-                    .size(92.dp)
+                    .size(90.dp)
                     .clip(RoundedCornerShape(16.dp))
-                    .border(1.dp, DarkBorder, RoundedCornerShape(16.dp))
                     .clickable(enabled = !isMoving) {
                         if (isPaused) onResume(item.id) else onPause(item.id)
                     },
@@ -108,11 +101,11 @@ fun ActiveDownloadCard(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.56f))
+                        .background(Color.Black.copy(alpha = 0.55f))
                 )
                 if (isMoving || isConnecting) {
                     CircularProgressIndicator(
-                        modifier = Modifier.size(42.dp),
+                        modifier = Modifier.size(40.dp),
                         color = Color.White,
                         trackColor = Color.White.copy(alpha = 0.22f),
                         strokeWidth = 3.dp
@@ -120,7 +113,7 @@ fun ActiveDownloadCard(
                 } else {
                     CircularProgressIndicator(
                         progress = { animatedRing },
-                        modifier = Modifier.size(46.dp),
+                        modifier = Modifier.size(44.dp),
                         color = Color.White,
                         trackColor = Color.White.copy(alpha = 0.22f),
                         strokeWidth = 3.dp
@@ -162,7 +155,7 @@ fun ActiveDownloadCard(
                 }
 
                 if (subtitle.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(3.dp))
+                    Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = subtitle,
                         fontSize = 11.sp,
@@ -206,7 +199,7 @@ fun ActiveDownloadCard(
                             fontWeight = FontWeight.Medium,
                             color = when {
                                 item.status == DownloadStatus.PAUSED_NO_STORAGE -> AccentWarning
-                                isMoving || isMerging -> AccentInfo
+                                isMoving || isMerging -> TextPrimary
                                 else -> TextSecondary
                             }
                         )
@@ -228,12 +221,10 @@ fun ActiveDownloadCard(
 
 @Composable
 private fun StatPill(text: String, highlight: Boolean = false) {
-    val shape = RoundedCornerShape(8.dp)
     Box(
         modifier = Modifier
-            .clip(shape)
+            .clip(RoundedCornerShape(8.dp))
             .background(DarkElevated)
-            .border(1.dp, if (highlight) Color(0xFF383846) else DarkBorder, shape)
             .padding(horizontal = 8.dp, vertical = 3.dp)
     ) {
         Text(

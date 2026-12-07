@@ -47,7 +47,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -80,8 +79,6 @@ import com.lonerxone.siphon.ui.theme.DarkBackground
 import com.lonerxone.siphon.ui.theme.DarkBorder
 import com.lonerxone.siphon.ui.theme.DarkElevated
 import com.lonerxone.siphon.ui.theme.DarkSurface
-import com.lonerxone.siphon.ui.theme.SiphonCardBorderGradient
-import com.lonerxone.siphon.ui.theme.SiphonCardGradient
 import com.lonerxone.siphon.ui.theme.SiphonMediaScrim
 import com.lonerxone.siphon.ui.theme.TextMuted
 import com.lonerxone.siphon.ui.theme.TextPrimary
@@ -136,11 +133,7 @@ fun HomeScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(Color(0xFF101016), DarkBackground, DarkBackground)
-                )
-            )
+            .background(DarkBackground)
     ) {
         LazyColumn(
             modifier = Modifier
@@ -426,12 +419,11 @@ private fun NetworkPill(isWifi: Boolean, ssid: String? = null) {
         isWifi -> "WiFi"
         else -> "Mobile data"
     }
-    val shape = RoundedCornerShape(20.dp)
     Row(
         modifier = Modifier
-            .clip(shape)
-            .background(SiphonCardGradient)
-            .border(1.dp, SiphonCardBorderGradient, shape)
+            .clip(RoundedCornerShape(20.dp))
+            .background(DarkSurface)
+            .border(1.dp, DarkBorder, RoundedCornerShape(20.dp))
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -450,12 +442,11 @@ private fun NetworkPill(isWifi: Boolean, ssid: String? = null) {
 
 @Composable
 private fun StatTile(label: String, value: String, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(18.dp)
     Column(
         modifier = modifier
-            .clip(shape)
-            .background(SiphonCardGradient)
-            .border(1.dp, SiphonCardBorderGradient, shape)
+            .clip(RoundedCornerShape(18.dp))
+            .background(DarkSurface)
+            .border(1.dp, DarkBorder, RoundedCornerShape(18.dp))
             .padding(horizontal = 13.dp, vertical = 12.dp)
     ) {
         Text(

@@ -38,7 +38,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -75,8 +74,6 @@ import com.lonerxone.siphon.ui.theme.DarkElevated
 import com.lonerxone.siphon.ui.theme.DarkSurface
 import com.lonerxone.siphon.ui.theme.OnAccent
 import com.lonerxone.siphon.ui.theme.PrimaryGradientStart
-import com.lonerxone.siphon.ui.theme.SiphonCardGradient
-import com.lonerxone.siphon.ui.theme.SiphonDockBorderGradient
 import com.lonerxone.siphon.ui.theme.SiphonMotion
 import com.lonerxone.siphon.ui.theme.SiphonPrimaryGradient
 import com.lonerxone.siphon.ui.theme.TextMuted
@@ -95,7 +92,7 @@ private fun Modifier.blockTouches(): Modifier = this.pointerInput(Unit) {
 
 /**
  * Every section is built once and kept alive so scroll positions and WebView tabs stay intact,
- * while smooth directional GPU transitions glide between sections with zero flicker.
+ * with crisp, zero-lag directional GPU transitions between tabs.
  */
 @Composable
 fun SiphonNavHost(sharedUrl: String? = null) {
@@ -119,7 +116,6 @@ fun SiphonNavHost(sharedUrl: String? = null) {
     }
 
     var current by rememberSaveable { mutableStateOf(Screen.Home.route) }
-    var previousIndex by remember { mutableIntStateOf(0) }
     val visited = remember { mutableStateListOf<String>() }
     var showQuickAdd by remember { mutableStateOf(false) }
 
@@ -131,7 +127,6 @@ fun SiphonNavHost(sharedUrl: String? = null) {
 
     fun select(route: String) {
         if (route == current) return
-        previousIndex = currentIndex
         focusManager.clearFocus()
         current = route
     }
@@ -147,7 +142,7 @@ fun SiphonNavHost(sharedUrl: String? = null) {
         select(Screen.Home.route)
     }
 
-    val slideDistancePx = with(density) { 26.dp.toPx() }
+    val slideDistancePx = with(density) { 14.dp.toPx() }
 
     Scaffold(
         containerColor = DarkBackground,
@@ -171,28 +166,19 @@ fun SiphonNavHost(sharedUrl: String? = null) {
                 val isActive = current == screen.route
                 if (isActive || visited.contains(screen.route)) {
                     key(screen.route) {
-                        val targetAlpha = if (isActive) 1f else 0f
-                        val targetOffsetX = when {
-                            isActive -> 0f
-                            index < currentIndex -> -slideDistancePx
-                            else -> slideDistancePx
-                        }
-                        val targetScale = if (isActive) 1f else 0.985f
-
                         val alpha by animateFloatAsState(
-                            targetValue = targetAlpha,
-                            animationSpec = SiphonMotion.fastTween(if (isActive) 210 else 140),
+                            targetValue = if (isActive) 1f else 0f,
+                            animationSpec = SiphonMotion.fastTween(if (isActive) 140 else 90),
                             label = "tabAlpha_${screen.route}"
                         )
                         val offsetX by animateFloatAsState(
-                            targetValue = targetOffsetX,
-                            animationSpec = SiphonMotion.fluidSpring(),
+                            targetValue = when {
+                                isActive -> 0f
+                                index < currentIndex -> -slideDistancePx
+                                else -> slideDistancePx
+                            },
+                            animationSpec = SiphonMotion.fastTween(150),
                             label = "tabOffset_${screen.route}"
-                        )
-                        val scale by animateFloatAsState(
-                            targetValue = targetScale,
-                            animationSpec = SiphonMotion.fluidSpring(),
-                            label = "tabScale_${screen.route}"
                         )
 
                         Box(
@@ -202,8 +188,6 @@ fun SiphonNavHost(sharedUrl: String? = null) {
                                 .graphicsLayer {
                                     this.alpha = alpha
                                     translationX = offsetX
-                                    scaleX = scale
-                                    scaleY = scale
                                 }
                                 .then(
                                     if (isActive) {
@@ -283,9 +267,9 @@ private fun FloatingDock(
                 .weight(1f)
                 .height(62.dp)
                 .clip(dockShape)
-                .background(SiphonCardGradient)
-                .border(1.dp, SiphonDockBorderGradient, dockShape)
-                .padding(horizontal = 5.dp),
+                .background(DarkSurface)
+                .border(1.dp, DarkBorder, dockShape)
+                .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceEvenly
         ) {
@@ -303,14 +287,12 @@ private fun FloatingDock(
             }
         }
 
-        // Signature primary action button separated cleanly from nav destinations (VIXEN hierarchy)
         Box(
             modifier = Modifier
                 .pressable(onClick = onAdd)
-                .size(56.dp)
+                .size(54.dp)
                 .clip(CircleShape)
-                .background(SiphonPrimaryGradient)
-                .border(1.dp, Color.White.copy(alpha = 0.6f), CircleShape),
+                .background(SiphonPrimaryGradient),
             contentAlignment = Alignment.Center
         ) {
             Icon(
@@ -332,29 +314,21 @@ private fun DockItem(
 ) {
     val background by animateColorAsState(
         targetValue = if (selected) DarkElevated else Color.Transparent,
-        animationSpec = SiphonMotion.fastTween(200),
+        animationSpec = SiphonMotion.fastTween(160),
         label = "dockBackground"
     )
-    val border by animateColorAsState(
-        targetValue = if (selected) Color(0xFF393946) else Color.Transparent,
-        animationSpec = SiphonMotion.fastTween(200),
-        label = "dockBorder"
-    )
     val iconTint by animateColorAsState(
-        targetValue = if (selected) TextPrimary else TextSecondary,
-        animationSpec = SiphonMotion.fastTween(180),
+        targetValue = if (selected) TextPrimary else TextMuted,
+        animationSpec = SiphonMotion.fastTween(140),
         label = "dockIconTint"
     )
-
-    val pillShape = RoundedCornerShape(24.dp)
 
     Row(
         modifier = Modifier
             .pressable(onClick = onClick)
             .height(46.dp)
-            .clip(pillShape)
+            .clip(RoundedCornerShape(23.dp))
             .background(background)
-            .border(1.dp, border, pillShape)
             .padding(horizontal = if (selected) 12.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -363,21 +337,21 @@ private fun DockItem(
                 imageVector = screen.icon,
                 contentDescription = screen.title,
                 tint = iconTint,
-                modifier = Modifier.size(21.dp)
+                modifier = Modifier.size(22.dp)
             )
             if (badge > 0) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .offset(x = 7.dp, y = (-5).dp)
-                        .size(16.dp)
+                        .size(15.dp)
                         .clip(CircleShape)
                         .background(PrimaryGradientStart),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = if (badge > 9) "9+" else "$badge",
-                        fontSize = 8.5.sp,
+                        fontSize = 8.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = OnAccent
                     )
@@ -387,8 +361,8 @@ private fun DockItem(
 
         AnimatedVisibility(
             visible = selected,
-            enter = fadeIn(SiphonMotion.fastTween(160)) + expandHorizontally(SiphonMotion.sizeSpring()),
-            exit = fadeOut(SiphonMotion.fastTween(100)) + shrinkHorizontally(SiphonMotion.sizeSpring())
+            enter = fadeIn(SiphonMotion.fastTween(140)) + expandHorizontally(SiphonMotion.fastTween(160)),
+            exit = fadeOut(SiphonMotion.fastTween(80)) + shrinkHorizontally(SiphonMotion.fastTween(120))
         ) {
             Text(
                 text = screen.title,
@@ -453,7 +427,7 @@ private fun QuickAddSheet(
             Spacer(modifier = Modifier.height(12.dp))
 
             SiphonSecondaryButton(
-                text = "Park to waitlist (auto start on WiFi)",
+                text = "Park to waitlist (start on WiFi)",
                 enabled = url.isNotBlank(),
                 onClick = {
                     if (url.isNotBlank()) onParkLater(url.trim())

@@ -309,10 +309,13 @@ object BrowserHolder {
         val wrapped = MutableContextWrapper(context)
         val view = SiphonWebView(wrapped)
         view.setBackgroundColor(Color.BLACK)
+        view.setLayerType(View.LAYER_TYPE_HARDWARE, null)
 
         val s = view.settings
         s.javaScriptEnabled = true
         s.domStorageEnabled = true
+        s.databaseEnabled = true
+        s.loadsImagesAutomatically = true
         s.useWideViewPort = true
         s.loadWithOverviewMode = true
         s.allowFileAccess = false
@@ -322,6 +325,8 @@ object BrowserHolder {
         s.javaScriptCanOpenWindowsAutomatically = false
         s.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         s.mediaPlaybackRequiresUserGesture = false
+        @Suppress("DEPRECATION")
+        s.setRenderPriority(WebSettings.RenderPriority.HIGH)
 
         if (defaultMobileUa.isBlank()) {
             defaultMobileUa = s.userAgentString ?: ""

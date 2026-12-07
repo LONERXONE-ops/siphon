@@ -89,7 +89,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -130,9 +129,6 @@ import com.lonerxone.siphon.ui.theme.DarkElevated
 import com.lonerxone.siphon.ui.theme.DarkSurface
 import com.lonerxone.siphon.ui.theme.OnAccent
 import com.lonerxone.siphon.ui.theme.PrimaryGradientStart
-import com.lonerxone.siphon.ui.theme.SiphonCardBorderGradient
-import com.lonerxone.siphon.ui.theme.SiphonCardGradient
-import com.lonerxone.siphon.ui.theme.SiphonDockBorderGradient
 import com.lonerxone.siphon.ui.theme.SiphonMotion
 import com.lonerxone.siphon.ui.theme.SiphonPrimaryGradient
 import com.lonerxone.siphon.ui.theme.TextMuted
@@ -423,73 +419,20 @@ fun BrowserScreen(
             .background(DarkBackground)
             .imePadding()
     ) {
-        // Smart address bar + compact status chips
-        Column(
+        // Clean compact pure-black address bar (maximum vertical space for web content)
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(Color(0xFF0E0E14), DarkBackground)))
-                .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 6.dp)
+                .background(DarkBackground)
+                .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (!tab.showStart && tab.pageTitle.isNotBlank()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 6.dp, vertical = 3.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = tab.pageTitle,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (BrowserState.adBlockEnabled) {
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(DarkElevated)
-                                    .border(1.dp, DarkBorder, RoundedCornerShape(8.dp))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    Icons.Default.Shield,
-                                    contentDescription = null,
-                                    tint = AccentSuccess,
-                                    modifier = Modifier.size(11.dp)
-                                )
-                                Spacer(modifier = Modifier.width(3.dp))
-                                Text("Shield", fontSize = 9.5.sp, color = TextSecondary, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                        if (tab.desktopMode) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(AccentSuccess.copy(alpha = 0.14f))
-                                    .border(1.dp, AccentSuccess.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                            ) {
-                                Text("Desktop", fontSize = 9.5.sp, color = AccentSuccess, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                }
-            }
-
             PillTextField(
                 value = tab.urlText,
                 onValueChange = { tab.urlText = it },
-                placeholder = "Search or enter a link",
-                modifier = Modifier.fillMaxWidth(),
+                placeholder = "Search or type a URL",
+                modifier = Modifier.weight(1f),
                 leading = {
                     Icon(
                         imageVector = when {
@@ -503,25 +446,24 @@ fun BrowserScreen(
                             isInsecureHttp -> AccentWarning
                             else -> TextSecondary
                         },
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                 },
                 trailing = {
                     if (!tab.showStart) {
                         Box(
                             modifier = Modifier
-                                .pressable(onClick = {
-                                    if (isLoading) tab.webView.stopLoading() else tab.webView.reload()
-                                })
                                 .size(34.dp)
                                 .clip(CircleShape)
-                                .background(DarkElevated),
+                                .clickable {
+                                    if (isLoading) tab.webView.stopLoading() else tab.webView.reload()
+                                },
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = if (isLoading) Icons.Default.Close else Icons.Default.Refresh,
                                 contentDescription = if (isLoading) "Stop" else "Reload",
-                                tint = TextPrimary,
+                                tint = TextSecondary,
                                 modifier = Modifier.size(17.dp)
                             )
                         }
@@ -533,6 +475,32 @@ fun BrowserScreen(
                     if (tab.urlText.isNotBlank()) openUrl(tab.urlText)
                 }
             )
+
+            // Compact inline tab switcher button
+            Box(
+                modifier = Modifier
+                    .pressable(onClick = { showTabsSheet = true })
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(DarkSurface)
+                    .border(1.dp, DarkBorder, RoundedCornerShape(14.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(21.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .border(1.5.dp, TextPrimary, RoundedCornerShape(5.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "${BrowserState.tabs.size}",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = TextPrimary
+                    )
+                }
+            }
         }
 
         // Animated find in page bar
@@ -700,33 +668,32 @@ fun BrowserScreen(
                 StartPage(onOpen = { openUrl(it) })
             }
 
-            // Floating "found media" badge with spring entrance
+            // Floating "found media" action button (pure monochrome, zero clutter)
             androidx.compose.animation.AnimatedVisibility(
                 visible = tab.found.isNotEmpty() && !tab.showStart,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(16.dp),
-                enter = scaleIn(SiphonMotion.snappySpring(), initialScale = 0.8f) + fadeIn(SiphonMotion.fastTween(180)),
-                exit = scaleOut(SiphonMotion.fastTween(140), targetScale = 0.85f) + fadeOut(SiphonMotion.fastTween(140))
+                    .padding(14.dp),
+                enter = scaleIn(SiphonMotion.fastTween(150), initialScale = 0.88f) + fadeIn(SiphonMotion.fastTween(150)),
+                exit = scaleOut(SiphonMotion.fastTween(110), targetScale = 0.9f) + fadeOut(SiphonMotion.fastTween(110))
             ) {
                 Row(
                     modifier = Modifier
                         .pressable(onClick = { showFound = true })
-                        .clip(RoundedCornerShape(28.dp))
+                        .clip(RoundedCornerShape(16.dp))
                         .background(SiphonPrimaryGradient)
-                        .border(1.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(28.dp))
-                        .padding(horizontal = 18.dp, vertical = 13.dp),
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         imageVector = Icons.Default.Download,
                         contentDescription = null,
                         tint = OnAccent,
-                        modifier = Modifier.size(19.dp)
+                        modifier = Modifier.size(18.dp)
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(7.dp))
                     Text(
-                        text = "${tab.found.size} media found",
+                        text = "${tab.found.size} media",
                         color = OnAccent,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.ExtraBold
@@ -762,159 +729,118 @@ fun BrowserScreen(
             }
         }
 
-        // Elevated bottom browser bar with hairline specular top edge
+        // Flat pure-black bottom browser bar with single 1dp hairline top divider
         Column(modifier = Modifier.fillMaxWidth()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(1.dp)
-                    .background(SiphonDockBorderGradient)
+                    .background(DarkBorder)
             )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(SiphonCardGradient)
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                    .background(DarkBackground)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-            ToolIcon(Icons.Default.Home, "Start page", true) { tab.showStart = true }
-            ToolIcon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tab.canGoBack) { tab.webView.goBack() }
-            ToolIcon(Icons.AutoMirrored.Filled.ArrowForward, "Forward", tab.canGoForward) { tab.webView.goForward() }
+                ToolIcon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tab.canGoBack) { tab.webView.goBack() }
+                ToolIcon(Icons.AutoMirrored.Filled.ArrowForward, "Forward", tab.canGoForward) { tab.webView.goForward() }
+                ToolIcon(Icons.Default.Home, "Start page", true) { tab.showStart = true }
+                ToolIcon(Icons.Default.Add, "New tab", true) { BrowserHolder.newTab(context) }
 
-            // Tab switcher button with live count
-            Box(
-                modifier = Modifier
-                    .pressable(onClick = { showTabsSheet = true })
-                    .size(40.dp)
-                    .clip(CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(24.dp)
-                        .clip(RoundedCornerShape(7.dp))
-                        .border(1.6.dp, TextPrimary, RoundedCornerShape(7.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "${BrowserState.tabs.size}",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = TextPrimary
-                    )
-                }
-            }
-
-            // More menu (Find, Desktop, Bookmarks, History, Ad blocker)
-            Box {
-                ToolIcon(Icons.Default.MoreVert, "More options", true) { showMoreMenu = true }
-                DropdownMenu(expanded = showMoreMenu, onDismissRequest = { showMoreMenu = false }) {
-                    DropdownMenuItem(
-                        text = { Text("New tab") },
-                        leadingIcon = { Icon(Icons.Default.Add, contentDescription = null) },
-                        onClick = {
-                            showMoreMenu = false
-                            BrowserHolder.newTab(context)
+                // More menu
+                Box {
+                    ToolIcon(Icons.Default.MoreVert, "More options", true) { showMoreMenu = true }
+                    DropdownMenu(expanded = showMoreMenu, onDismissRequest = { showMoreMenu = false }) {
+                        if (!tab.showStart && tab.currentUrl.isNotBlank()) {
+                            DropdownMenuItem(
+                                text = { Text(if (isBookmarked) "Remove bookmark" else "Add bookmark") },
+                                leadingIcon = {
+                                    Icon(
+                                        if (isBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                                        contentDescription = null
+                                    )
+                                },
+                                onClick = {
+                                    showMoreMenu = false
+                                    BrowserHolder.toggleBookmark(context, tab.currentUrl, tab.pageTitle)
+                                    toast = if (isBookmarked) "Bookmark removed" else "Bookmarked"
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Find in page") },
+                                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    showFindBar = true
+                                }
+                            )
                         }
-                    )
-                    if (!tab.showStart && tab.currentUrl.isNotBlank()) {
                         DropdownMenuItem(
-                            text = { Text(if (isBookmarked) "Remove bookmark" else "Add bookmark") },
-                            leadingIcon = {
-                                Icon(
-                                    if (isBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
-                                    contentDescription = null
-                                )
-                            },
+                            text = { Text(if (tab.desktopMode) "Mobile site" else "Desktop site") },
+                            leadingIcon = { Icon(Icons.Default.DesktopWindows, contentDescription = null) },
                             onClick = {
                                 showMoreMenu = false
-                                BrowserHolder.toggleBookmark(context, tab.currentUrl, tab.pageTitle)
-                                toast = if (isBookmarked) "Bookmark removed" else "Bookmarked"
+                                BrowserHolder.setDesktopMode(tab, !tab.desktopMode)
                             }
                         )
                         DropdownMenuItem(
-                            text = { Text("Find in page") },
-                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                            text = { Text("Bookmarks (${BrowserState.bookmarks.size})") },
+                            leadingIcon = { Icon(Icons.Default.Bookmark, contentDescription = null) },
                             onClick = {
                                 showMoreMenu = false
-                                showFindBar = true
+                                showBookmarksSheet = true
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("History") },
+                            leadingIcon = { Icon(Icons.Default.History, contentDescription = null) },
+                            onClick = {
+                                showMoreMenu = false
+                                showHistorySheet = true
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(if (BrowserState.adBlockEnabled) "Ad blocker: On" else "Ad blocker: Off") },
+                            leadingIcon = { Icon(Icons.Default.Shield, contentDescription = null) },
+                            onClick = {
+                                showMoreMenu = false
+                                BrowserHolder.toggleAdBlock(context)
+                                toast = if (BrowserState.adBlockEnabled) "Ad blocker enabled" else "Ad blocker paused"
                             }
                         )
                     }
-                    DropdownMenuItem(
-                        text = { Text(if (tab.desktopMode) "Mobile site" else "Desktop site") },
-                        leadingIcon = { Icon(Icons.Default.DesktopWindows, contentDescription = null) },
-                        onClick = {
-                            showMoreMenu = false
-                            BrowserHolder.setDesktopMode(tab, !tab.desktopMode)
-                        }
+                }
+
+                Spacer(modifier = Modifier.weight(1f))
+
+                Row(
+                    modifier = Modifier
+                        .pressable(enabled = !tab.showStart, onClick = {
+                            val live = BrowserHolder.liveUrl()
+                            if (live.isNotBlank()) viewModel.fetchLinkInfo(live)
+                        })
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (tab.showStart) DarkSurface else Color.White)
+                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Download,
+                        contentDescription = null,
+                        tint = if (tab.showStart) TextMuted else OnAccent,
+                        modifier = Modifier.size(16.dp)
                     )
-                    DropdownMenuItem(
-                        text = { Text("Bookmarks (${BrowserState.bookmarks.size})") },
-                        leadingIcon = { Icon(Icons.Default.Bookmark, contentDescription = null) },
-                        onClick = {
-                            showMoreMenu = false
-                            showBookmarksSheet = true
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("History") },
-                        leadingIcon = { Icon(Icons.Default.History, contentDescription = null) },
-                        onClick = {
-                            showMoreMenu = false
-                            showHistorySheet = true
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text(if (BrowserState.adBlockEnabled) "Ad blocker: On" else "Ad blocker: Off") },
-                        leadingIcon = { Icon(Icons.Default.Shield, contentDescription = null) },
-                        onClick = {
-                            showMoreMenu = false
-                            BrowserHolder.toggleAdBlock(context)
-                            toast = if (BrowserState.adBlockEnabled) "Ad blocker enabled" else "Ad blocker paused"
-                        }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Inspect",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (tab.showStart) TextMuted else OnAccent
                     )
                 }
-            }
-
-            Spacer(modifier = Modifier.weight(1f))
-
-            Row(
-                modifier = Modifier
-                    .pressable(enabled = !tab.showStart, onClick = {
-                        val live = BrowserHolder.liveUrl()
-                        if (live.isNotBlank()) viewModel.fetchLinkInfo(live)
-                    })
-                    .clip(RoundedCornerShape(22.dp))
-                    .then(
-                        if (tab.showStart) {
-                            Modifier
-                                .background(DarkElevated)
-                                .border(1.dp, DarkBorder, RoundedCornerShape(22.dp))
-                        } else {
-                            Modifier
-                                .background(SiphonPrimaryGradient)
-                                .border(1.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(22.dp))
-                        }
-                    )
-                    .padding(horizontal = 15.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Search,
-                    contentDescription = null,
-                    tint = if (tab.showStart) TextMuted else OnAccent,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "Inspect",
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (tab.showStart) TextMuted else OnAccent
-                )
-            }
             }
         }
     }
@@ -1363,215 +1289,146 @@ private fun ToolIcon(
 @Composable
 private fun StartPage(onOpen: (String) -> Unit) {
     val bookmarks = BrowserState.bookmarks
-    val recent = BrowserState.history.take(5)
+    val recent = BrowserState.history.take(6)
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(Color(0xFF111118), DarkBackground, DarkBackground)
-                )
-            )
+            .background(DarkBackground)
             .padding(horizontal = 16.dp)
     ) {
         item {
-            Spacer(modifier = Modifier.height(18.dp))
-            SiphonCard(modifier = Modifier.fillMaxWidth()) {
+            Spacer(modifier = Modifier.height(26.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    BrandMark(boxSize = 54.dp)
-                    Spacer(modifier = Modifier.width(14.dp))
-                    Column(modifier = Modifier.weight(1f)) {
+                    BrandMark(boxSize = 42.dp)
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column {
                         Text(
-                            text = "Browse and Capture",
-                            fontSize = 20.sp,
+                            text = "Browser",
+                            fontSize = 22.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = TextPrimary
                         )
-                        Spacer(modifier = Modifier.height(3.dp))
                         Text(
-                            text = "Open any site. SIPHON detects videos, audio and images live.",
+                            text = "Open any site and tap Inspect to capture media",
                             fontSize = 12.sp,
                             color = TextSecondary
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(16.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StepChip("1", "Open site", Modifier.weight(1f))
-                    StepChip("2", "Play or scroll", Modifier.weight(1f))
-                    StepChip("3", "Tap Inspect", Modifier.weight(1f))
-                }
             }
 
-            if (bookmarks.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(22.dp))
-                Text(
-                    text = "Bookmarks",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = TextPrimary
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    bookmarks.take(8).forEach { b ->
-                        Row(
-                            modifier = Modifier
-                                .pressable(onClick = { onOpen(b.url) })
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(SiphonCardGradient)
-                                .border(1.dp, SiphonCardBorderGradient, RoundedCornerShape(16.dp))
-                                .padding(horizontal = 12.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                Icons.Default.Bookmark,
-                                contentDescription = null,
-                                tint = TextPrimary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = b.title.ifBlank { hostOf(b.url) }.take(20),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = TextPrimary,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(22.dp))
+            Spacer(modifier = Modifier.height(26.dp))
             Text(
-                text = "Quick sites",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = TextPrimary
+                text = "SPEED DIAL",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.4.sp,
+                color = TextMuted
             )
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(12.dp))
         }
 
-        items(QUICK_SITES.chunked(2)) { row ->
+        items(QUICK_SITES.chunked(4)) { row ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 row.forEach { (name, url) ->
-                    SiteBentoTile(
+                    SpeedDialTile(
                         name = name,
-                        domain = hostOf(url),
                         onClick = { onOpen(url) },
                         modifier = Modifier.weight(1f)
                     )
                 }
-                if (row.size == 1) Spacer(modifier = Modifier.weight(1f))
+                repeat(4 - row.size) { Spacer(modifier = Modifier.weight(1f)) }
             }
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(14.dp))
+        }
+
+        if (bookmarks.isNotEmpty()) {
+            item {
+                Spacer(modifier = Modifier.height(14.dp))
+                Text(
+                    text = "BOOKMARKS",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.4.sp,
+                    color = TextMuted
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+            items(bookmarks.take(6), key = { "bm_${it.url}" }) { b ->
+                FlatLinkRow(
+                    icon = Icons.Default.Bookmark,
+                    title = b.title.ifBlank { hostOf(b.url) },
+                    subtitle = hostOf(b.url),
+                    onClick = { onOpen(b.url) }
+                )
+            }
         }
 
         if (recent.isNotEmpty()) {
             item {
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(18.dp))
                 Text(
-                    text = "Recently visited",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = TextPrimary
+                    text = "RECENT",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.4.sp,
+                    color = TextMuted
                 )
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
             }
             items(recent, key = { "rec_${it.url}_${it.visitedAt}" }) { h ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 8.dp)
-                        .pressable(onClick = { onOpen(h.url) })
-                        .clip(RoundedCornerShape(15.dp))
-                        .background(SiphonCardGradient)
-                        .border(1.dp, DarkBorder, RoundedCornerShape(15.dp))
-                        .padding(horizontal = 13.dp, vertical = 11.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        Icons.Default.History,
-                        contentDescription = null,
-                        tint = TextSecondary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = h.title.ifBlank { hostOf(h.url) },
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = hostOf(h.url),
-                            fontSize = 11.sp,
-                            color = TextMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
+                FlatLinkRow(
+                    icon = Icons.Default.History,
+                    title = h.title.ifBlank { hostOf(h.url) },
+                    subtitle = hostOf(h.url),
+                    onClick = { onOpen(h.url) }
+                )
             }
         }
 
         item {
-            Spacer(modifier = Modifier.height(8.dp))
-            SiphonCard(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = "Capture tip",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = TextPrimary
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Open any video on YouTube, TikTok or X and tap Inspect to pick HD quality or audio only. Long press any link or image to save or park it.",
-                    fontSize = 12.sp,
-                    color = TextSecondary
-                )
-            }
             Spacer(modifier = Modifier.height(80.dp))
         }
     }
 }
 
 @Composable
-private fun StepChip(number: String, label: String, modifier: Modifier) {
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(DarkElevated)
-            .border(1.dp, DarkBorder, RoundedCornerShape(12.dp))
-            .padding(horizontal = 8.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center
+private fun SpeedDialTile(name: String, onClick: () -> Unit, modifier: Modifier) {
+    Column(
+        modifier = modifier.pressable(onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
             modifier = Modifier
-                .size(18.dp)
-                .clip(CircleShape)
-                .background(PrimaryGradientStart),
+                .fillMaxWidth()
+                .height(58.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(DarkSurface)
+                .border(1.dp, DarkBorder, RoundedCornerShape(14.dp)),
             contentAlignment = Alignment.Center
         ) {
-            Text(text = number, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = OnAccent)
+            Text(
+                text = name.take(1),
+                fontSize = 20.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = TextPrimary
+            )
         }
-        Spacer(modifier = Modifier.width(6.dp))
+        Spacer(modifier = Modifier.height(6.dp))
         Text(
-            text = label,
-            fontSize = 11.sp,
+            text = name,
+            fontSize = 11.5.sp,
             fontWeight = FontWeight.Medium,
-            color = TextPrimary,
+            color = TextSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -1579,50 +1436,51 @@ private fun StepChip(number: String, label: String, modifier: Modifier) {
 }
 
 @Composable
-private fun SiteBentoTile(name: String, domain: String, onClick: () -> Unit, modifier: Modifier) {
-    val shape = RoundedCornerShape(16.dp)
-    Row(
-        modifier = modifier
-            .pressable(onClick = onClick)
-            .clip(shape)
-            .background(SiphonCardGradient)
-            .border(1.dp, SiphonCardBorderGradient, shape)
-            .padding(horizontal = 12.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
+private fun FlatLinkRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick)
+                .padding(vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = TextSecondary,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    fontSize = 11.sp,
+                    color = TextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
         Box(
             modifier = Modifier
-                .size(38.dp)
-                .clip(RoundedCornerShape(11.dp))
-                .background(DarkElevated)
-                .border(1.dp, DarkBorder, RoundedCornerShape(11.dp)),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = name.take(1),
-                fontSize = 16.sp,
-                fontWeight = FontWeight.ExtraBold,
-                color = TextPrimary
-            )
-        }
-        Spacer(modifier = Modifier.width(10.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = name,
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = TextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = domain,
-                fontSize = 10.5.sp,
-                color = TextMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(DarkBorder.copy(alpha = 0.55f))
+        )
     }
 }
 

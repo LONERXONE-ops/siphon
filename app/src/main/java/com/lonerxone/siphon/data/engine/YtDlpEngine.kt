@@ -59,6 +59,7 @@ class YtDlpEngine @Inject constructor(
     private val directConnections = ConcurrentHashMap<String, HttpURLConnection>()
     private val pausedIds = ConcurrentHashMap.newKeySet<String>()
     private val metadataCache = ConcurrentHashMap<String, Pair<Long, MediaMetadata>>()
+    private val infoJsonCache = ConcurrentHashMap<String, String>()
 
     private val sizeRegex = Regex("""of\s+~?\s*([\d.]+)\s*([KMGT]?i?B)""")
     private val speedRegex = Regex("""at\s+([\d.]+)\s*([KMGT]?i?B)/s""")
@@ -171,6 +172,9 @@ class YtDlpEngine @Inject constructor(
             addOption("--no-warnings")
             addOption("--socket-timeout", "15")
             addOption("--force-ipv4")
+            if (isYoutube(url)) {
+                addOption("--extractor-args", "youtube:skip=translated_subs")
+            }
         }
         val response = YoutubeDL.getInstance().execute(
             request = request,
@@ -270,8 +274,18 @@ class YtDlpEngine @Inject constructor(
             val dir = infoDir()
             val cutoff = System.currentTimeMillis() - 6L * 60 * 60 * 1000
             dir.listFiles()?.forEach { if (it.lastModified() < cutoff) it.delete() }
-            File(dir, sha1(url) + ".json").writeText(json)
-        } catch (e: Exception) {
+            val file = File(dir, sha1(url) + ".json")
+            file.writeText(json)
+            if (infoJsonCache.size > 40) infoJsonCache.clear()
+            infoJsonCache[file.absolutePath] = json
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun readInfoJson(infoFile: File): String {
+        return infoJsonCache[infoFile.absolutePath] ?: infoFile.readText().also {
+            if (infoJsonCache.size > 40) infoJsonCache.clear()
+            infoJsonCache[infoFile.absolutePath] = it
         }
     }
 
@@ -521,7 +535,7 @@ class YtDlpEngine @Inject constructor(
         val primaryId = formatId.substringBefore("/")
         if (primaryId.contains("+") || primaryId.startsWith("bv") || primaryId.startsWith("ba")) return null
         return try {
-            val root = JSONObject(infoFile.readText())
+            val root = JSONObject(readInfoJson(infoFile))
             if (root.str("extractor_key").lowercase().contains("youtube")) return null
 
             var chosen: JSONObject? = null
@@ -704,7 +718,7 @@ class YtDlpEngine @Inject constructor(
      */
     private fun canUseAria2c(infoFile: File, fid: String): Boolean {
         return try {
-            val root = JSONObject(infoFile.readText())
+            val root = JSONObject(readInfoJson(infoFile))
             val primaryIds = fid.substringBefore("/").split("+").map { it.trim() }.toSet()
             val arr = root.optJSONArray("formats") ?: return false
             var matchedAny = false

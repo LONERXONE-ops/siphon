@@ -13,14 +13,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lonerxone.siphon.ui.theme.DarkBorder
 import com.lonerxone.siphon.ui.theme.DarkElevated
 import com.lonerxone.siphon.ui.theme.OnAccent
-import com.lonerxone.siphon.ui.theme.SiphonCardBorderGradient
 import com.lonerxone.siphon.ui.theme.SiphonPrimaryGradient
 import com.lonerxone.siphon.ui.theme.TextMuted
 import com.lonerxone.siphon.ui.theme.TextPrimary
@@ -33,21 +31,13 @@ fun SiphonPrimaryButton(
     enabled: Boolean = true,
     icon: (@Composable () -> Unit)? = null
 ) {
-    val shape = RoundedCornerShape(15.dp)
     Box(
         modifier = modifier
             .pressable(enabled = enabled, onClick = onClick)
-            .clip(shape)
+            .clip(RoundedCornerShape(14.dp))
             .then(
-                if (enabled) {
-                    Modifier
-                        .background(SiphonPrimaryGradient)
-                        .border(1.dp, Color.White.copy(alpha = 0.55f), shape)
-                } else {
-                    Modifier
-                        .background(DarkElevated)
-                        .border(1.dp, DarkBorder, shape)
-                }
+                if (enabled) Modifier.background(SiphonPrimaryGradient)
+                else Modifier.background(DarkElevated)
             )
             .padding(horizontal = 16.dp, vertical = 13.dp),
         contentAlignment = Alignment.Center
@@ -75,13 +65,12 @@ fun SiphonSecondaryButton(
     enabled: Boolean = true,
     icon: (@Composable () -> Unit)? = null
 ) {
-    val shape = RoundedCornerShape(15.dp)
     Box(
         modifier = modifier
             .pressable(enabled = enabled, onClick = onClick)
-            .clip(shape)
+            .clip(RoundedCornerShape(14.dp))
+            .border(1.dp, DarkBorder, RoundedCornerShape(14.dp))
             .background(DarkElevated)
-            .border(1.dp, SiphonCardBorderGradient, shape)
             .padding(horizontal = 16.dp, vertical = 13.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -93,7 +82,7 @@ fun SiphonSecondaryButton(
             Text(
                 text = text,
                 color = if (enabled) TextPrimary else TextMuted,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Medium,
                 fontSize = 14.sp
             )
         }

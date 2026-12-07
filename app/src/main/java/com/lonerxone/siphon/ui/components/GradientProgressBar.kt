@@ -41,7 +41,7 @@ fun GradientProgressBar(
     val targetFraction = (progressPercent / 100f).coerceIn(0f, 1f)
     val animatedProgress by animateFloatAsState(
         targetValue = targetFraction,
-        animationSpec = SiphonMotion.fastTween(durationMs = 220),
+        animationSpec = SiphonMotion.fastTween(durationMs = 150),
         label = "progressBarAnim"
     )
 

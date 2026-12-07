@@ -26,7 +26,7 @@ data class UserPreferences(
     val subfolderOrganizeMode: String = "BY_SITE", // BY_SITE, BY_TYPE, FLAT
     val lastUsedFormat: String? = null,
     val defaultWaitlistRuleId: String? = null, // null = Any Wi-Fi
-    val segmentCount: Int = 4
+    val segmentCount: Int = 6
 )
 
 @Singleton
@@ -57,7 +57,7 @@ class UserPreferencesRepository @Inject constructor(
             subfolderOrganizeMode = preferences[KEY_ORGANIZE_MODE] ?: "BY_SITE",
             lastUsedFormat = preferences[KEY_LAST_USED_FORMAT],
             defaultWaitlistRuleId = preferences[KEY_DEFAULT_WAITLIST_RULE_ID],
-            segmentCount = (preferences[KEY_SEGMENT_COUNT] ?: 4).coerceIn(1, 8)
+            segmentCount = (preferences[KEY_SEGMENT_COUNT] ?: 6).coerceIn(1, 8)
         )
     }
 

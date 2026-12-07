@@ -49,7 +49,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -77,8 +76,6 @@ import com.lonerxone.siphon.ui.theme.DarkElevated
 import com.lonerxone.siphon.ui.theme.DarkSurface
 import com.lonerxone.siphon.ui.theme.OnAccent
 import com.lonerxone.siphon.ui.theme.PrimaryGradientStart
-import com.lonerxone.siphon.ui.theme.SiphonCardBorderGradient
-import com.lonerxone.siphon.ui.theme.SiphonCardGradient
 import com.lonerxone.siphon.ui.theme.TextMuted
 import com.lonerxone.siphon.ui.theme.TextPrimary
 import com.lonerxone.siphon.ui.theme.TextSecondary
@@ -109,11 +106,7 @@ fun WaitlistScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(Color(0xFF101016), DarkBackground, DarkBackground)
-                )
-            )
+            .background(DarkBackground)
     ) {
         LazyColumn(
             modifier = Modifier
@@ -343,27 +336,17 @@ fun StatusBanner(
         }
     }
 
-    val shape = RoundedCornerShape(18.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .pressable(onClick = onClickRules)
-            .clip(shape)
-            .background(SiphonCardGradient)
-            .border(1.dp, SiphonCardBorderGradient, shape)
-            .padding(horizontal = 14.dp, vertical = 14.dp),
+            .clip(RoundedCornerShape(18.dp))
+            .background(DarkSurface)
+            .border(1.dp, DarkBorder, RoundedCornerShape(18.dp))
+            .clickable(onClick = onClickRules)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            modifier = Modifier
-                .size(42.dp)
-                .clip(RoundedCornerShape(13.dp))
-                .background(DarkElevated)
-                .border(1.dp, DarkBorder, RoundedCornerShape(13.dp)),
-            contentAlignment = Alignment.Center
-        ) {
-            NetworkIndicator(isWifi = networkState.isWifi, iconSize = 22.dp)
-        }
+        NetworkIndicator(isWifi = networkState.isWifi, iconSize = 26.dp)
 
         Spacer(modifier = Modifier.width(14.dp))
 
