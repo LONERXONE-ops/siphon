@@ -22,6 +22,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.io.File
@@ -113,52 +115,78 @@ class DownloadService : Service() {
                 segmentCount = prefs.segmentCount
             )
 
-            var lastProgressAt = 0L
-            var lastSpaceCheckAt = 0L
-            val downloadResult = engine.startDownload(request) { progress ->
-                val nowMs = System.currentTimeMillis()
-                // Periodically guard against running out of storage mid-download
-                if (nowMs - lastSpaceCheckAt > 4000L) {
-                    lastSpaceCheckAt = nowMs
-                    if (stagingDir.usableSpace < 50L * 1024 * 1024) {
-                        serviceScope.launch {
-                            downloadDao.updateStatus(
-                                downloadId,
-                                DownloadStatus.PAUSED_NO_STORAGE,
-                                pausedByUser = false,
-                                errorMessage = "Paused because storage space dropped below 50 MB."
-                            )
-                            engine.pause(downloadId)
-                            com.lonerxone.siphon.data.logging.AppLogger.log("STORAGE", "Low space mid-download for ${item.title}")
-                        }
-                        return@startDownload
+            // Single sequential conflated progress writer guarantees zero out-of-order DB/UI progress flickers
+            val progressChannel = Channel<com.lonerxone.siphon.data.engine.model.DownloadProgress>(Channel.CONFLATED)
+            var knownTotalBytes = item.totalBytes
+            var highestPct = item.progress.coerceIn(0f, 96f)
+            var lastNotificationAt = 0L
+
+            val progressWriter = serviceScope.launch {
+                for (p in progressChannel) {
+                    val safePct = maxOf(highestPct, p.progressPercent.coerceIn(0f, 98f))
+                    highestPct = safePct
+                    if (p.totalBytes > 0L) knownTotalBytes = maxOf(knownTotalBytes, p.totalBytes)
+                    val safeDone = if (knownTotalBytes > 0L) {
+                        p.bytesDownloaded.coerceIn(0L, knownTotalBytes)
+                    } else {
+                        p.bytesDownloaded.coerceAtLeast(0L)
                     }
-                }
-                // Throttle DB & notification writes to ~4 per second (250ms)
-                if (nowMs - lastProgressAt < 250L && progress.progressPercent < 99.5f) return@startDownload
-                lastProgressAt = nowMs
-                serviceScope.launch {
                     downloadDao.updateProgress(
                         id = item.id,
-                        bytes = progress.bytesDownloaded,
-                        total = progress.totalBytes,
-                        progress = progress.progressPercent,
-                        speed = progress.speedBps,
-                        eta = progress.etaSeconds
+                        bytes = safeDone,
+                        total = knownTotalBytes,
+                        progress = safePct,
+                        speed = p.speedBps.coerceAtLeast(0L),
+                        eta = p.etaSeconds.coerceAtLeast(0L)
                     )
-                    notificationHelper.updateProgressNotification(
-                        item = item.copy(progress = progress.progressPercent),
-                        speedFormatted = progress.formattedSpeed,
-                        etaFormatted = progress.formattedEta
-                    )
+                    val now = System.currentTimeMillis()
+                    if (now - lastNotificationAt >= 450L || safePct >= 96f) {
+                        lastNotificationAt = now
+                        notificationHelper.updateProgressNotification(
+                            item = item.copy(progress = safePct),
+                            speedFormatted = p.formattedSpeed,
+                            etaFormatted = p.formattedEta
+                        )
+                    }
+                    delay(140L)
                 }
+            }
+
+            var lastSpaceCheckAt = 0L
+            val downloadResult = try {
+                engine.startDownload(request) { progress ->
+                    val nowMs = System.currentTimeMillis()
+                    // Periodically guard against running out of storage mid-download
+                    if (nowMs - lastSpaceCheckAt > 4000L) {
+                        lastSpaceCheckAt = nowMs
+                        if (stagingDir.usableSpace < 50L * 1024 * 1024) {
+                            serviceScope.launch {
+                                downloadDao.updateStatus(
+                                    downloadId,
+                                    DownloadStatus.PAUSED_NO_STORAGE,
+                                    pausedByUser = false,
+                                    errorMessage = "Paused because storage space dropped below 50 MB."
+                                )
+                                engine.pause(downloadId)
+                                com.lonerxone.siphon.data.logging.AppLogger.log("STORAGE", "Low space mid-download for ${item.title}")
+                            }
+                            return@startDownload
+                        }
+                    }
+                    if (progress.progressPercent >= 0f) {
+                        progressChannel.trySend(progress)
+                    }
+                }
+            } finally {
+                progressChannel.close()
+                progressWriter.join()
             }
 
             downloadResult.fold(
                 onSuccess = { stagedFile ->
-                    // Transition to MOVING state
+                    // Transition to MOVING state and smoothly track 96% -> 100% during file save
                     downloadDao.updateStatus(downloadId, DownloadStatus.MOVING, pausedByUser = false)
-                    val finalFileSize = stagedFile.length().coerceAtLeast(item.totalBytes)
+                    val finalFileSize = stagedFile.length().coerceAtLeast(knownTotalBytes)
                     val latestItem = downloadDao.getById(downloadId) ?: item
 
                     val targetUriStr = prefs.sdFolderUri ?: "siphon://phone"
@@ -174,11 +202,35 @@ class DownloadService : Service() {
                         else -> null // FLAT
                     }
 
-                    val moveResult = storageManager.moveToTargetSaf(
-                        stagingFile = stagedFile,
-                        targetTreeUri = targetUri,
-                        subfolderName = subfolder
-                    )
+                    val moveProgressChannel = Channel<Pair<Long, Long>>(Channel.CONFLATED)
+                    val moveBasePct = highestPct.coerceIn(94f, 98f)
+                    val moveWriter = serviceScope.launch {
+                        for ((copied, total) in moveProgressChannel) {
+                            val ratio = if (total > 0L) (copied.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 1f
+                            val pct = (moveBasePct + ratio * (99.8f - moveBasePct)).coerceAtMost(99.8f)
+                            downloadDao.updateProgress(
+                                id = item.id,
+                                bytes = finalFileSize,
+                                total = finalFileSize,
+                                progress = pct,
+                                speed = 0L,
+                                eta = 0L
+                            )
+                            delay(140L)
+                        }
+                    }
+
+                    val moveResult = try {
+                        storageManager.moveToTargetSaf(
+                            stagingFile = stagedFile,
+                            targetTreeUri = targetUri,
+                            subfolderName = subfolder,
+                            onProgress = { copied, total -> moveProgressChannel.trySend(copied to total) }
+                        )
+                    } finally {
+                        moveProgressChannel.close()
+                        moveWriter.join()
+                    }
 
                     moveResult.fold(
                         onSuccess = { finalUri ->

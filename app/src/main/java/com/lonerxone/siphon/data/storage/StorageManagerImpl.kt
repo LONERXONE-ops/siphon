@@ -91,12 +91,12 @@ class StorageManagerImpl @Inject constructor(
         onProgress: ((copiedBytes: Long, totalBytes: Long) -> Unit)?
     ): Result<Uri> {
         if (targetTreeUri.scheme == "siphon") {
-            return saveToPhoneStorage(stagingFile, subfolderName)
+            return saveToPhoneStorage(stagingFile, subfolderName, onProgress)
         }
         val safResult = moveToSafInternal(stagingFile, targetTreeUri, subfolderName, onProgress)
         if (safResult.isSuccess) return safResult
         // The chosen folder is not usable (for example the SD card was removed): use phone storage
-        return saveToPhoneStorage(stagingFile, subfolderName)
+        return saveToPhoneStorage(stagingFile, subfolderName, onProgress)
     }
 
     private suspend fun moveToSafInternal(
@@ -177,7 +177,8 @@ class StorageManagerImpl @Inject constructor(
 
     override suspend fun saveToPhoneStorage(
         stagingFile: File,
-        subfolderName: String?
+        subfolderName: String?,
+        onProgress: ((copiedBytes: Long, totalBytes: Long) -> Unit)?
     ): Result<Uri> = withContext(Dispatchers.IO) {
         if (!stagingFile.exists()) {
             return@withContext Result.failure(IOException("Downloaded file is missing: ${stagingFile.name}"))
@@ -206,6 +207,7 @@ class StorageManagerImpl @Inject constructor(
         try {
             val total = stagingFile.length()
             var copied = 0L
+            var lastReport = 0L
             FileInputStream(stagingFile).use { input ->
                 val output = resolver.openOutputStream(uri)
                     ?: throw IOException("Could not open the new file for writing")
@@ -216,6 +218,11 @@ class StorageManagerImpl @Inject constructor(
                         if (read == -1) break
                         out.write(buffer, 0, read)
                         copied += read
+                        val now = System.currentTimeMillis()
+                        if (now - lastReport >= 140L || copied >= total) {
+                            onProgress?.invoke(copied, total)
+                            lastReport = now
+                        }
                     }
                     out.flush()
                 }

@@ -11,13 +11,17 @@ import android.webkit.CookieManager
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +38,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -84,6 +89,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -124,6 +130,10 @@ import com.lonerxone.siphon.ui.theme.DarkElevated
 import com.lonerxone.siphon.ui.theme.DarkSurface
 import com.lonerxone.siphon.ui.theme.OnAccent
 import com.lonerxone.siphon.ui.theme.PrimaryGradientStart
+import com.lonerxone.siphon.ui.theme.SiphonCardBorderGradient
+import com.lonerxone.siphon.ui.theme.SiphonCardGradient
+import com.lonerxone.siphon.ui.theme.SiphonDockBorderGradient
+import com.lonerxone.siphon.ui.theme.SiphonMotion
 import com.lonerxone.siphon.ui.theme.SiphonPrimaryGradient
 import com.lonerxone.siphon.ui.theme.TextMuted
 import com.lonerxone.siphon.ui.theme.TextPrimary
@@ -191,6 +201,8 @@ private fun kindLabel(kind: String): String = when (kind) {
 private fun isVideoSiteUrl(url: String): Boolean {
     val lower = url.lowercase()
     return lower.contains("youtube.com") || lower.contains("youtu.be") || lower.contains("tiktok.com") ||
+        lower.contains("x.com") || lower.contains("twitter.com") || lower.contains("instagram.com") ||
+        lower.contains("reddit.com") || lower.contains("facebook.com") ||
         lower.contains("vimeo.com") || lower.contains("dailymotion.com") || lower.contains("twitch.tv")
 }
 
@@ -289,7 +301,7 @@ fun BrowserScreen(
 
         val ext = extensionOf(media.url, media.kind)
         val format = MediaFormat(
-            formatId = if (direct) "direct" else "best",
+            formatId = if (direct) "direct" else "bv*+ba/b",
             label = kindLabel(media.kind) + " ($ext)",
             ext = ext,
             fileSizeApprox = 0L,
@@ -411,28 +423,64 @@ fun BrowserScreen(
             .background(DarkBackground)
             .imePadding()
     ) {
-        // Smart address bar + page title + security icon
-        Column(modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 6.dp)) {
+        // Smart address bar + compact status chips
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Brush.verticalGradient(listOf(Color(0xFF0E0E14), DarkBackground)))
+                .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 6.dp)
+        ) {
             if (!tab.showStart && tab.pageTitle.isNotBlank()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                        .padding(horizontal = 6.dp, vertical = 3.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = tab.pageTitle,
-                        fontSize = 11.sp,
+                        fontSize = 11.5.sp,
                         fontWeight = FontWeight.Medium,
                         color = TextSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
-                    if (tab.desktopMode) {
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Desktop", fontSize = 10.sp, color = AccentSuccess, fontWeight = FontWeight.Bold)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (BrowserState.adBlockEnabled) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(DarkElevated)
+                                    .border(1.dp, DarkBorder, RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    Icons.Default.Shield,
+                                    contentDescription = null,
+                                    tint = AccentSuccess,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text("Shield", fontSize = 9.5.sp, color = TextSecondary, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        if (tab.desktopMode) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(AccentSuccess.copy(alpha = 0.14f))
+                                    .border(1.dp, AccentSuccess.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text("Desktop", fontSize = 9.5.sp, color = AccentSuccess, fontWeight = FontWeight.Bold)
+                            }
+                        }
                     }
                 }
             }
@@ -462,18 +510,19 @@ fun BrowserScreen(
                     if (!tab.showStart) {
                         Box(
                             modifier = Modifier
+                                .pressable(onClick = {
+                                    if (isLoading) tab.webView.stopLoading() else tab.webView.reload()
+                                })
                                 .size(34.dp)
                                 .clip(CircleShape)
-                                .clickable {
-                                    if (isLoading) tab.webView.stopLoading() else tab.webView.reload()
-                                },
+                                .background(DarkElevated),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = if (isLoading) Icons.Default.Close else Icons.Default.Refresh,
                                 contentDescription = if (isLoading) "Stop" else "Reload",
-                                tint = TextSecondary,
-                                modifier = Modifier.size(18.dp)
+                                tint = TextPrimary,
+                                modifier = Modifier.size(17.dp)
                             )
                         }
                     }
@@ -486,8 +535,12 @@ fun BrowserScreen(
             )
         }
 
-        // Find in page bar
-        if (showFindBar) {
+        // Animated find in page bar
+        AnimatedVisibility(
+            visible = showFindBar,
+            enter = expandVertically(SiphonMotion.sizeSpring()) + fadeIn(SiphonMotion.fastTween(160)),
+            exit = shrinkVertically(SiphonMotion.sizeSpring()) + fadeOut(SiphonMotion.fastTween(120))
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -538,36 +591,42 @@ fun BrowserScreen(
             }
         }
 
-        // Blocked popup banner with per-site allow toggle
+        // Animated blocked popup banner with per-site allow toggle
         val blockedHost = BrowserState.blockedPopupHost
-        if (!blockedHost.isNullOrBlank()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(DarkElevated)
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "Blocked redirect on $blockedHost",
-                    fontSize = 11.sp,
-                    color = TextSecondary,
-                    modifier = Modifier.weight(1f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                TextButton(onClick = { BrowserHolder.allowPopupsForHost(context, blockedHost, true) }) {
-                    Text("Allow site", color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                }
-                Icon(
-                    Icons.Default.Close,
-                    contentDescription = "Dismiss",
-                    tint = TextMuted,
+        AnimatedVisibility(
+            visible = !blockedHost.isNullOrBlank(),
+            enter = expandVertically(SiphonMotion.sizeSpring()) + fadeIn(SiphonMotion.fastTween(160)),
+            exit = shrinkVertically(SiphonMotion.sizeSpring()) + fadeOut(SiphonMotion.fastTween(120))
+        ) {
+            if (!blockedHost.isNullOrBlank()) {
+                Row(
                     modifier = Modifier
-                        .size(16.dp)
-                        .clickable { BrowserState.blockedPopupHost = null }
-                )
+                        .fillMaxWidth()
+                        .background(DarkElevated)
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Blocked redirect on $blockedHost",
+                        fontSize = 11.5.sp,
+                        color = TextSecondary,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    TextButton(onClick = { BrowserHolder.allowPopupsForHost(context, blockedHost, true) }) {
+                        Text("Allow site", color = TextPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Icon(
+                        Icons.Default.Close,
+                        contentDescription = "Dismiss",
+                        tint = TextSecondary,
+                        modifier = Modifier
+                            .size(16.dp)
+                            .clickable { BrowserState.blockedPopupHost = null }
+                    )
+                }
             }
         }
 
@@ -641,32 +700,33 @@ fun BrowserScreen(
                 StartPage(onOpen = { openUrl(it) })
             }
 
-            // Floating "found media" badge
+            // Floating "found media" badge with spring entrance
             androidx.compose.animation.AnimatedVisibility(
                 visible = tab.found.isNotEmpty() && !tab.showStart,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(16.dp),
-                enter = scaleIn() + fadeIn(),
-                exit = scaleOut() + fadeOut()
+                enter = scaleIn(SiphonMotion.snappySpring(), initialScale = 0.8f) + fadeIn(SiphonMotion.fastTween(180)),
+                exit = scaleOut(SiphonMotion.fastTween(140), targetScale = 0.85f) + fadeOut(SiphonMotion.fastTween(140))
             ) {
                 Row(
                     modifier = Modifier
                         .pressable(onClick = { showFound = true })
                         .clip(RoundedCornerShape(28.dp))
                         .background(SiphonPrimaryGradient)
-                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                        .border(1.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(28.dp))
+                        .padding(horizontal = 18.dp, vertical = 13.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         imageVector = Icons.Default.Download,
                         contentDescription = null,
                         tint = OnAccent,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "${tab.found.size} found",
+                        text = "${tab.found.size} media found",
                         color = OnAccent,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.ExtraBold
@@ -702,15 +762,22 @@ fun BrowserScreen(
             }
         }
 
-        // Bottom browser toolbar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(DarkSurface)
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
+        // Elevated bottom browser bar with hairline specular top edge
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(SiphonDockBorderGradient)
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(SiphonCardGradient)
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
             ToolIcon(Icons.Default.Home, "Start page", true) { tab.showStart = true }
             ToolIcon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tab.canGoBack) { tab.webView.goBack() }
             ToolIcon(Icons.AutoMirrored.Filled.ArrowForward, "Forward", tab.canGoForward) { tab.webView.goForward() }
@@ -739,7 +806,7 @@ fun BrowserScreen(
                 }
             }
 
-            // More menu (Find, Desktop, Bookmarks, History, Ad-block)
+            // More menu (Find, Desktop, Bookmarks, History, Ad blocker)
             Box {
                 ToolIcon(Icons.Default.MoreVert, "More options", true) { showMoreMenu = true }
                 DropdownMenu(expanded = showMoreMenu, onDismissRequest = { showMoreMenu = false }) {
@@ -820,8 +887,18 @@ fun BrowserScreen(
                         if (live.isNotBlank()) viewModel.fetchLinkInfo(live)
                     })
                     .clip(RoundedCornerShape(22.dp))
-                    .background(if (tab.showStart) DarkElevated else Color.White)
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .then(
+                        if (tab.showStart) {
+                            Modifier
+                                .background(DarkElevated)
+                                .border(1.dp, DarkBorder, RoundedCornerShape(22.dp))
+                        } else {
+                            Modifier
+                                .background(SiphonPrimaryGradient)
+                                .border(1.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(22.dp))
+                        }
+                    )
+                    .padding(horizontal = 15.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
@@ -833,19 +910,31 @@ fun BrowserScreen(
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
                     text = "Inspect",
-                    fontSize = 12.sp,
+                    fontSize = 12.5.sp,
                     fontWeight = FontWeight.Bold,
                     color = if (tab.showStart) TextMuted else OnAccent
                 )
+            }
             }
         }
     }
 
     // ---- Found Media Sheet (Download now OR Park to waitlist with rule picker)
     if (showFound) {
+        var foundFilter by remember { mutableStateOf("ALL") }
+        val allFound = tab.found.toList()
+        val hasMultipleKinds = allFound.map { it.kind }.distinct().size > 1
+        val filteredFound = when (foundFilter) {
+            "VIDEO" -> allFound.filter { it.kind == "VIDEO" || it.kind == "STREAM" }
+            "AUDIO" -> allFound.filter { it.kind == "AUDIO" }
+            "IMAGE" -> allFound.filter { it.kind == "IMAGE" }
+            else -> allFound
+        }
+
         ModalBottomSheet(
             onDismissRequest = { showFound = false },
-            containerColor = DarkSurface
+            containerColor = DarkSurface,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
         ) {
             Column(
                 modifier = Modifier
@@ -853,7 +942,34 @@ fun BrowserScreen(
                     .padding(bottom = 28.dp)
             ) {
                 Text("Found on this page", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
-                Text("${tab.found.size} items", fontSize = 12.sp, color = TextSecondary)
+                Text("${allFound.size} items detected", fontSize = 12.sp, color = TextSecondary)
+
+                if (hasMultipleKinds) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf("ALL" to "All", "VIDEO" to "Video", "AUDIO" to "Audio", "IMAGE" to "Images").forEach { (key, lbl) ->
+                            val active = foundFilter == key
+                            Box(
+                                modifier = Modifier
+                                    .pressable(onClick = { foundFilter = key })
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(if (active) PrimaryGradientStart else DarkElevated)
+                                    .border(1.dp, if (active) PrimaryGradientStart else DarkBorder, RoundedCornerShape(16.dp))
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = lbl,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (active) OnAccent else TextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
 
                 if (waitlistRules.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(10.dp))
@@ -866,12 +982,12 @@ fun BrowserScreen(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                if (tab.found.isEmpty()) {
+                if (filteredFound.isEmpty()) {
                     Text(
                         text = if (isVideoSiteUrl(BrowserHolder.liveUrl())) {
                             "Videos on this site are read by Inspect. Open a video and tap Inspect."
                         } else {
-                            "Nothing yet. Press play on the media or scroll the page, then open this again."
+                            "Nothing in this category yet. Press play on the media or scroll the page."
                         },
                         fontSize = 13.sp,
                         color = TextSecondary
@@ -881,7 +997,7 @@ fun BrowserScreen(
                         modifier = Modifier.heightIn(max = 420.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(tab.found.toList(), key = { it.url }) { media ->
+                        items(filteredFound, key = { it.url }) { media ->
                             FoundRow(
                                 media = media,
                                 onDownloadNow = {
@@ -1246,80 +1362,181 @@ private fun ToolIcon(
 
 @Composable
 private fun StartPage(onOpen: (String) -> Unit) {
+    val bookmarks = BrowserState.bookmarks
+    val recent = BrowserState.history.take(5)
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(DarkBackground)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(Color(0xFF111118), DarkBackground, DarkBackground)
+                )
+            )
             .padding(horizontal = 16.dp)
     ) {
         item {
-            Spacer(modifier = Modifier.height(20.dp))
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                BrandMark(boxSize = 64.dp)
-                Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(18.dp))
+            SiphonCard(modifier = Modifier.fillMaxWidth()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    BrandMark(boxSize = 54.dp)
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Browse and Capture",
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = TextPrimary
+                        )
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = "Open any site. SIPHON detects videos, audio and images live.",
+                            fontSize = 12.sp,
+                            color = TextSecondary
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(16.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StepChip("1", "Open site", Modifier.weight(1f))
+                    StepChip("2", "Play or scroll", Modifier.weight(1f))
+                    StepChip("3", "Tap Inspect", Modifier.weight(1f))
+                }
+            }
+
+            if (bookmarks.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(22.dp))
                 Text(
-                    text = "Browse. Detect. Download.",
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.ExtraBold,
+                    text = "Bookmarks",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
                     color = TextPrimary
                 )
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = "Open any site. SIPHON spots the media on the page for you.",
-                    fontSize = 13.sp,
-                    color = TextSecondary,
-                    textAlign = TextAlign.Center
-                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    bookmarks.take(8).forEach { b ->
+                        Row(
+                            modifier = Modifier
+                                .pressable(onClick = { onOpen(b.url) })
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(SiphonCardGradient)
+                                .border(1.dp, SiphonCardBorderGradient, RoundedCornerShape(16.dp))
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Default.Bookmark,
+                                contentDescription = null,
+                                tint = TextPrimary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = b.title.ifBlank { hostOf(b.url) }.take(20),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = TextPrimary,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
-
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StepCard(Icons.Default.Language, "Open", "Visit a site", Modifier.weight(1f))
-                StepCard(Icons.Default.PlayArrow, "Detect", "Play or scroll", Modifier.weight(1f))
-                StepCard(Icons.Default.Download, "Save", "Tap the badge", Modifier.weight(1f))
-            }
-
-            Spacer(modifier = Modifier.height(26.dp))
+            Spacer(modifier = Modifier.height(22.dp))
             Text(
                 text = "Quick sites",
-                fontSize = 15.sp,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = TextPrimary
             )
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
         }
 
-        items(QUICK_SITES.chunked(4)) { row ->
+        items(QUICK_SITES.chunked(2)) { row ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 row.forEach { (name, url) ->
-                    SiteTile(name = name, onClick = { onOpen(url) }, modifier = Modifier.weight(1f))
+                    SiteBentoTile(
+                        name = name,
+                        domain = hostOf(url),
+                        onClick = { onOpen(url) },
+                        modifier = Modifier.weight(1f)
+                    )
                 }
-                repeat(4 - row.size) {
-                    Spacer(modifier = Modifier.weight(1f))
+                if (row.size == 1) Spacer(modifier = Modifier.weight(1f))
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+        }
+
+        if (recent.isNotEmpty()) {
+            item {
+                Spacer(modifier = Modifier.height(14.dp))
+                Text(
+                    text = "Recently visited",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimary
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+            }
+            items(recent, key = { "rec_${it.url}_${it.visitedAt}" }) { h ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp)
+                        .pressable(onClick = { onOpen(h.url) })
+                        .clip(RoundedCornerShape(15.dp))
+                        .background(SiphonCardGradient)
+                        .border(1.dp, DarkBorder, RoundedCornerShape(15.dp))
+                        .padding(horizontal = 13.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Default.History,
+                        contentDescription = null,
+                        tint = TextSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = h.title.ifBlank { hostOf(h.url) },
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = hostOf(h.url),
+                            fontSize = 11.sp,
+                            color = TextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
-            Spacer(modifier = Modifier.height(14.dp))
         }
 
         item {
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(8.dp))
             SiphonCard(modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    text = "Tip",
+                    text = "Capture tip",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = TextPrimary
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "For one video on YouTube, TikTok or X, open it and tap Inspect. Long press any link or image to download or park it to your waitlist.",
+                    text = "Open any video on YouTube, TikTok or X and tap Inspect to pick HD quality or audio only. Long press any link or image to save or park it.",
                     fontSize = 12.sp,
                     color = TextSecondary
                 )
@@ -1330,59 +1547,82 @@ private fun StartPage(onOpen: (String) -> Unit) {
 }
 
 @Composable
-private fun StepCard(icon: ImageVector, title: String, subtitle: String, modifier: Modifier) {
-    Column(
+private fun StepChip(number: String, label: String, modifier: Modifier) {
+    Row(
         modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
-            .background(DarkSurface)
-            .border(1.dp, DarkBorder, RoundedCornerShape(18.dp))
-            .padding(horizontal = 12.dp, vertical = 14.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .clip(RoundedCornerShape(12.dp))
+            .background(DarkElevated)
+            .border(1.dp, DarkBorder, RoundedCornerShape(12.dp))
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
     ) {
         Box(
             modifier = Modifier
-                .size(36.dp)
+                .size(18.dp)
                 .clip(CircleShape)
-                .background(DarkElevated),
+                .background(PrimaryGradientStart),
             contentAlignment = Alignment.Center
         ) {
-            Icon(imageVector = icon, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(18.dp))
+            Text(text = number, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = OnAccent)
         }
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(text = title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
-        Text(text = subtitle, fontSize = 11.sp, color = TextMuted)
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            color = TextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
 @Composable
-private fun SiteTile(name: String, onClick: () -> Unit, modifier: Modifier) {
-    Column(
-        modifier = modifier.pressable(onClick = onClick),
-        horizontalAlignment = Alignment.CenterHorizontally
+private fun SiteBentoTile(name: String, domain: String, onClick: () -> Unit, modifier: Modifier) {
+    val shape = RoundedCornerShape(16.dp)
+    Row(
+        modifier = modifier
+            .pressable(onClick = onClick)
+            .clip(shape)
+            .background(SiphonCardGradient)
+            .border(1.dp, SiphonCardBorderGradient, shape)
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .size(56.dp)
-                .clip(CircleShape)
-                .background(DarkSurface)
-                .border(1.dp, DarkBorder, CircleShape),
+                .size(38.dp)
+                .clip(RoundedCornerShape(11.dp))
+                .background(DarkElevated)
+                .border(1.dp, DarkBorder, RoundedCornerShape(11.dp)),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = name.take(1),
-                fontSize = 20.sp,
+                fontSize = 16.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = TextPrimary
             )
         }
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = name,
-            fontSize = 11.sp,
-            color = TextSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        Spacer(modifier = Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = name,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = domain,
+                fontSize = 10.5.sp,
+                color = TextMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 

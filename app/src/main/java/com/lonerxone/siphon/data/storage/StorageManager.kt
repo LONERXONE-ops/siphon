@@ -19,7 +19,8 @@ interface StorageManager {
     fun getPhoneFreeBytes(): Long = 0L
     suspend fun saveToPhoneStorage(
         stagingFile: File,
-        subfolderName: String? = null
+        subfolderName: String? = null,
+        onProgress: ((copiedBytes: Long, totalBytes: Long) -> Unit)? = null
     ): Result<Uri> = Result.failure(UnsupportedOperationException("Not supported"))
 
     suspend fun moveToTargetSaf(

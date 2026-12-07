@@ -49,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -68,6 +69,7 @@ import com.lonerxone.siphon.ui.components.SiphonPrimaryButton
 import com.lonerxone.siphon.ui.components.SiphonSecondaryButton
 import com.lonerxone.siphon.ui.components.SiphonStatusChip
 import com.lonerxone.siphon.ui.components.formatFileSize
+import com.lonerxone.siphon.ui.components.pressable
 import com.lonerxone.siphon.ui.theme.AccentWarning
 import com.lonerxone.siphon.ui.theme.DarkBackground
 import com.lonerxone.siphon.ui.theme.DarkBorder
@@ -75,6 +77,8 @@ import com.lonerxone.siphon.ui.theme.DarkElevated
 import com.lonerxone.siphon.ui.theme.DarkSurface
 import com.lonerxone.siphon.ui.theme.OnAccent
 import com.lonerxone.siphon.ui.theme.PrimaryGradientStart
+import com.lonerxone.siphon.ui.theme.SiphonCardBorderGradient
+import com.lonerxone.siphon.ui.theme.SiphonCardGradient
 import com.lonerxone.siphon.ui.theme.TextMuted
 import com.lonerxone.siphon.ui.theme.TextPrimary
 import com.lonerxone.siphon.ui.theme.TextSecondary
@@ -95,7 +99,7 @@ fun WaitlistScreen(
 
     val rulesById = remember(rules) { rules.associateBy { it.id } }
     val defaultRuleName = remember(rulesById, defaultRuleId) {
-        defaultRuleId?.let { rulesById[it]?.name } ?: "Any Wi-Fi"
+        defaultRuleId?.let { rulesById[it]?.name } ?: "Any WiFi"
     }
 
     // Started downloads that were paused live on the Home screen, not here
@@ -105,7 +109,11 @@ fun WaitlistScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(DarkBackground)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(Color(0xFF101016), DarkBackground, DarkBackground)
+                )
+            )
     ) {
         LazyColumn(
             modifier = Modifier
@@ -203,7 +211,7 @@ fun WaitlistScreen(
                             Text("Your waitlist is empty", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                "Choose Download later on any link or paste links here. They auto-start when your Wi-Fi rule matches.",
+                                "Choose Download later on any link or paste links here. They start automatically when your WiFi rule matches.",
                                 color = TextSecondary,
                                 fontSize = 12.sp,
                                 modifier = Modifier.padding(horizontal = 16.dp)
@@ -214,28 +222,30 @@ fun WaitlistScreen(
             } else {
                 itemsIndexed(shown, key = { _, it -> it.id }) { index, item ->
                     val effectiveRuleId = item.ruleId ?: defaultRuleId
-                    val ruleLabel = effectiveRuleId?.let { rulesById[it]?.name } ?: "Any Wi-Fi"
-                    WaitlistCard(
-                        item = item,
-                        position = index + 1,
-                        canMoveUp = index > 0,
-                        canMoveDown = index < shown.lastIndex,
-                        ruleLabel = ruleLabel,
-                        availableRules = rules,
-                        onSelectRule = { newRuleId -> viewModel.setItemRule(item.id, newRuleId) },
-                        onMoveUp = { viewModel.moveItem(shown, index, -1) },
-                        onMoveDown = { viewModel.moveItem(shown, index, 1) },
-                        onStartNow = { viewModel.startNow(item) },
-                        onPauseToggle = {
-                            if (item.status == DownloadStatus.PAUSED_BY_USER) {
-                                viewModel.resumeItem(item.id)
-                            } else {
-                                viewModel.pauseItem(item.id)
-                            }
-                        },
-                        onRemove = { viewModel.removeItem(item.id) }
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
+                    val ruleLabel = effectiveRuleId?.let { rulesById[it]?.name } ?: "Any WiFi"
+                    Column(modifier = Modifier.animateItem()) {
+                        WaitlistCard(
+                            item = item,
+                            position = index + 1,
+                            canMoveUp = index > 0,
+                            canMoveDown = index < shown.lastIndex,
+                            ruleLabel = ruleLabel,
+                            availableRules = rules,
+                            onSelectRule = { newRuleId -> viewModel.setItemRule(item.id, newRuleId) },
+                            onMoveUp = { viewModel.moveItem(shown, index, -1) },
+                            onMoveDown = { viewModel.moveItem(shown, index, 1) },
+                            onStartNow = { viewModel.startNow(item) },
+                            onPauseToggle = {
+                                if (item.status == DownloadStatus.PAUSED_BY_USER) {
+                                    viewModel.resumeItem(item.id)
+                                } else {
+                                    viewModel.pauseItem(item.id)
+                                }
+                            },
+                            onRemove = { viewModel.removeItem(item.id) }
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                    }
                 }
             }
 
@@ -278,10 +288,10 @@ fun WaitlistScreen(
 private fun PillAction(label: String, onClick: () -> Unit, highlight: Boolean = false) {
     Row(
         modifier = Modifier
+            .pressable(onClick = onClick)
             .clip(RoundedCornerShape(20.dp))
             .background(if (highlight) DarkSurface else DarkElevated)
             .border(1.dp, if (highlight) TextSecondary else DarkBorder, RoundedCornerShape(20.dp))
-            .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -308,7 +318,7 @@ fun StatusBanner(
     networkState: NetworkState,
     activeCount: Int,
     waitlistCount: Int,
-    defaultRuleName: String = "Any Wi-Fi",
+    defaultRuleName: String = "Any WiFi",
     onClickRules: () -> Unit = {}
 ) {
     val ssidSuffix = networkState.ssid?.let { " • $it" } ?: ""
@@ -320,30 +330,40 @@ fun StatusBanner(
             subtitle = "Working through your list."
         }
         networkState.isUsableForDownload -> {
-            title = "Wi-Fi connected$ssidSuffix"
-            subtitle = if (waitlistCount > 0) "Active rule: $defaultRuleName" else "New waitlist items auto-start on $defaultRuleName."
+            title = "WiFi connected$ssidSuffix"
+            subtitle = if (waitlistCount > 0) "Active rule: $defaultRuleName" else "New waitlist items start on $defaultRuleName."
         }
         networkState.isMetered && !networkState.isWifi -> {
             title = "On mobile data"
             subtitle = "Waitlist items wait for $defaultRuleName."
         }
         else -> {
-            title = "Waiting for Wi-Fi"
-            subtitle = "Downloads auto-start on $defaultRuleName."
+            title = "Waiting for WiFi"
+            subtitle = "Downloads start automatically on $defaultRuleName."
         }
     }
 
+    val shape = RoundedCornerShape(18.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(DarkSurface)
-            .border(1.dp, DarkBorder, RoundedCornerShape(18.dp))
-            .clickable(onClick = onClickRules)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .pressable(onClick = onClickRules)
+            .clip(shape)
+            .background(SiphonCardGradient)
+            .border(1.dp, SiphonCardBorderGradient, shape)
+            .padding(horizontal = 14.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        NetworkIndicator(isWifi = networkState.isWifi, iconSize = 26.dp)
+        Box(
+            modifier = Modifier
+                .size(42.dp)
+                .clip(RoundedCornerShape(13.dp))
+                .background(DarkElevated)
+                .border(1.dp, DarkBorder, RoundedCornerShape(13.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            NetworkIndicator(isWifi = networkState.isWifi, iconSize = 22.dp)
+        }
 
         Spacer(modifier = Modifier.width(14.dp))
 

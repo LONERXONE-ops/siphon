@@ -1,8 +1,16 @@
 package com.lonerxone.siphon.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -30,10 +38,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lonerxone.siphon.ui.theme.DarkBorder
+import com.lonerxone.siphon.ui.theme.DarkElevated
+import com.lonerxone.siphon.ui.theme.SiphonMotion
 import com.lonerxone.siphon.ui.theme.TextPrimary
 import com.lonerxone.siphon.ui.theme.TextSecondary
 
-/** The same expandable card used for About, so every section looks alike. */
 @Composable
 fun ExpandableCard(
     title: String,
@@ -47,10 +57,19 @@ fun ExpandableCard(
     var expanded by rememberSaveable(title) { mutableStateOf(initiallyExpanded) }
     val rotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
+        animationSpec = SiphonMotion.snappySpring(),
         label = "chevron"
     )
+    val borderColor by animateColorAsState(
+        targetValue = if (expanded) Color(0xFF3A3A47) else DarkBorder,
+        animationSpec = SiphonMotion.fastTween(200),
+        label = "expandBorder"
+    )
 
-    SiphonCard(modifier = Modifier.fillMaxWidth()) {
+    SiphonCard(
+        modifier = Modifier.fillMaxWidth(),
+        borderColor = borderColor
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -59,12 +78,21 @@ fun ExpandableCard(
                 .padding(vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = iconTint,
-                modifier = Modifier.size(22.dp)
-            )
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(DarkElevated)
+                    .border(1.dp, DarkBorder, RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -85,7 +113,11 @@ fun ExpandableCard(
             )
         }
 
-        AnimatedVisibility(visible = expanded) {
+        AnimatedVisibility(
+            visible = expanded,
+            enter = expandVertically(animationSpec = SiphonMotion.sizeSpring()) + fadeIn(SiphonMotion.fastTween(180)),
+            exit = shrinkVertically(animationSpec = SiphonMotion.sizeSpring()) + fadeOut(SiphonMotion.fastTween(130))
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()

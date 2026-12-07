@@ -1,6 +1,8 @@
 package com.lonerxone.siphon.ui.home.components
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +23,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,8 +41,11 @@ import com.lonerxone.siphon.ui.components.SiphonCard
 import com.lonerxone.siphon.ui.components.formatFileSize
 import com.lonerxone.siphon.ui.components.formatTimeLeft
 import com.lonerxone.siphon.ui.components.formatTransferSpeed
+import com.lonerxone.siphon.ui.theme.AccentInfo
 import com.lonerxone.siphon.ui.theme.AccentWarning
+import com.lonerxone.siphon.ui.theme.DarkBorder
 import com.lonerxone.siphon.ui.theme.DarkElevated
+import com.lonerxone.siphon.ui.theme.SiphonMotion
 import com.lonerxone.siphon.ui.theme.TextMuted
 import com.lonerxone.siphon.ui.theme.TextPrimary
 import com.lonerxone.siphon.ui.theme.TextSecondary
@@ -57,13 +63,24 @@ fun ActiveDownloadCard(
         item.status == DownloadStatus.PAUSED_NO_STORAGE
     val isMoving = item.status == DownloadStatus.MOVING
     val isRunning = item.status == DownloadStatus.DOWNLOADING
+    val isConnecting = item.status == DownloadStatus.QUEUED || (isRunning && item.progress < 0.5f)
+    val isMerging = isRunning && item.progress >= 96f && item.speedBps == 0L
 
-    val stateText = when (item.status) {
-        DownloadStatus.PAUSED_BY_USER -> "Paused by you"
-        DownloadStatus.PAUSED_NO_WIFI -> item.errorMessage?.takeIf { it.isNotBlank() } ?: "Waiting for Wi-Fi"
-        DownloadStatus.PAUSED_NO_STORAGE -> "Storage not available"
-        DownloadStatus.MOVING -> "Saving file..."
-        DownloadStatus.DOWNLOADING -> "Downloading"
+    val displayPercent = item.progress.coerceIn(0f, 100f)
+    val animatedRing by animateFloatAsState(
+        targetValue = (displayPercent / 100f).coerceIn(0f, 1f),
+        animationSpec = SiphonMotion.fastTween(220),
+        label = "ringProgress"
+    )
+
+    val stateText = when {
+        item.status == DownloadStatus.PAUSED_BY_USER -> "Paused by you"
+        item.status == DownloadStatus.PAUSED_NO_WIFI -> item.errorMessage?.takeIf { it.isNotBlank() } ?: "Waiting for WiFi"
+        item.status == DownloadStatus.PAUSED_NO_STORAGE -> "Storage low"
+        isMoving -> "Saving to storage..."
+        isMerging -> "Merging audio..."
+        isConnecting -> "Connecting..."
+        isRunning -> "Downloading"
         else -> "Starting..."
     }
 
@@ -71,13 +88,17 @@ fun ActiveDownloadCard(
         .filter { it.isNotBlank() }
         .joinToString("  •  ")
 
-    SiphonCard(modifier = modifier.fillMaxWidth()) {
+    SiphonCard(
+        modifier = modifier.fillMaxWidth(),
+        borderColor = if (isRunning || isMoving) Color(0xFF343442) else DarkBorder
+    ) {
         Row(verticalAlignment = Alignment.Top) {
-            // thumbnail with a progress ring and the pause / resume control on top
+            // Thumbnail with dark scrim + synced animated progress ring + pause/resume control
             Box(
                 modifier = Modifier
                     .size(92.dp)
-                    .clip(RoundedCornerShape(18.dp))
+                    .clip(RoundedCornerShape(16.dp))
+                    .border(1.dp, DarkBorder, RoundedCornerShape(16.dp))
                     .clickable(enabled = !isMoving) {
                         if (isPaused) onResume(item.id) else onPause(item.id)
                     },
@@ -87,28 +108,30 @@ fun ActiveDownloadCard(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.5f))
+                        .background(Color.Black.copy(alpha = 0.56f))
                 )
-                if (isMoving) {
+                if (isMoving || isConnecting) {
                     CircularProgressIndicator(
-                        modifier = Modifier.size(40.dp),
+                        modifier = Modifier.size(42.dp),
                         color = Color.White,
-                        trackColor = Color.White.copy(alpha = 0.25f),
+                        trackColor = Color.White.copy(alpha = 0.22f),
                         strokeWidth = 3.dp
                     )
                 } else {
                     CircularProgressIndicator(
-                        progress = { (item.progress / 100f).coerceIn(0f, 1f) },
-                        modifier = Modifier.size(44.dp),
+                        progress = { animatedRing },
+                        modifier = Modifier.size(46.dp),
                         color = Color.White,
-                        trackColor = Color.White.copy(alpha = 0.25f),
+                        trackColor = Color.White.copy(alpha = 0.22f),
                         strokeWidth = 3.dp
                     )
+                }
+                if (!isMoving) {
                     Icon(
                         imageVector = if (isPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
                         contentDescription = if (isPaused) "Resume" else "Pause",
                         tint = Color.White,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(21.dp)
                     )
                 }
             }
@@ -139,7 +162,7 @@ fun ActiveDownloadCard(
                 }
 
                 if (subtitle.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(2.dp))
+                    Spacer(modifier = Modifier.height(3.dp))
                     Text(
                         text = subtitle,
                         fontSize = 11.sp,
@@ -151,13 +174,20 @@ fun ActiveDownloadCard(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                GradientProgressBar(progressPercent = item.progress)
+                GradientProgressBar(
+                    progressPercent = displayPercent,
+                    indeterminate = isConnecting,
+                    activeShimmer = isRunning || isMoving
+                )
 
                 Spacer(modifier = Modifier.height(10.dp))
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    StatPill(text = "${item.progress.toInt()}%", highlight = true)
-                    if (isRunning) {
+                    StatPill(
+                        text = if (isConnecting) "..." else "${displayPercent.toInt()}%",
+                        highlight = true
+                    )
+                    if (isRunning && !isConnecting && !isMerging) {
                         val speed = formatTransferSpeed(item.speedBps)
                         val eta = formatTimeLeft(item.etaSeconds)
                         if (speed.isNotBlank()) {
@@ -172,8 +202,13 @@ fun ActiveDownloadCard(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = stateText,
-                            fontSize = 11.sp,
-                            color = if (item.status == DownloadStatus.PAUSED_NO_STORAGE) AccentWarning else TextSecondary
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = when {
+                                item.status == DownloadStatus.PAUSED_NO_STORAGE -> AccentWarning
+                                isMoving || isMerging -> AccentInfo
+                                else -> TextSecondary
+                            }
                         )
                     }
                 }
@@ -193,10 +228,12 @@ fun ActiveDownloadCard(
 
 @Composable
 private fun StatPill(text: String, highlight: Boolean = false) {
+    val shape = RoundedCornerShape(8.dp)
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
+            .clip(shape)
             .background(DarkElevated)
+            .border(1.dp, if (highlight) Color(0xFF383846) else DarkBorder, shape)
             .padding(horizontal = 8.dp, vertical = 3.dp)
     ) {
         Text(

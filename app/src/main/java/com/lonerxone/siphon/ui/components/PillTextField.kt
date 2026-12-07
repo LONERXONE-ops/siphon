@@ -1,8 +1,8 @@
 package com.lonerxone.siphon.ui.components
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -43,14 +43,17 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lonerxone.siphon.ui.theme.DarkBorder
+import com.lonerxone.siphon.ui.theme.DarkElevated
 import com.lonerxone.siphon.ui.theme.DarkSurface
 import com.lonerxone.siphon.ui.theme.OnAccent
+import com.lonerxone.siphon.ui.theme.PrimaryGradientStart
+import com.lonerxone.siphon.ui.theme.SiphonMotion
 import com.lonerxone.siphon.ui.theme.SiphonPrimaryGradient
 import com.lonerxone.siphon.ui.theme.TextMuted
 import com.lonerxone.siphon.ui.theme.TextPrimary
 import com.lonerxone.siphon.ui.theme.TextSecondary
 
-/** A rounded text field. Tapping it selects all the text, like a browser address bar. */
+/** A rounded text field with focus highlight. Tapping selects all text like an address bar. */
 @Composable
 fun PillTextField(
     value: String,
@@ -64,17 +67,30 @@ fun PillTextField(
     onImeAction: () -> Unit = {}
 ) {
     var field by remember { mutableStateOf(TextFieldValue(value)) }
+    var focused by remember { mutableStateOf(false) }
+
     LaunchedEffect(value) {
         if (field.text != value) field = TextFieldValue(value, TextRange(value.length))
     }
 
+    val borderColor by animateColorAsState(
+        targetValue = if (focused) PrimaryGradientStart.copy(alpha = 0.72f) else DarkBorder,
+        animationSpec = SiphonMotion.fastTween(180),
+        label = "pillFocusBorder"
+    )
+    val bgColor by animateColorAsState(
+        targetValue = if (focused) DarkElevated else DarkSurface,
+        animationSpec = SiphonMotion.fastTween(180),
+        label = "pillFocusBg"
+    )
+
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(32.dp))
-            .background(DarkSurface)
-            .border(1.dp, DarkBorder, RoundedCornerShape(32.dp))
+            .background(bgColor)
+            .border(1.dp, borderColor, RoundedCornerShape(32.dp))
             .heightIn(min = 52.dp)
-            .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            .padding(start = 16.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (leading != null) {
@@ -89,7 +105,7 @@ fun PillTextField(
                 onValueChange(it.text)
             },
             singleLine = true,
-            textStyle = TextStyle(color = TextPrimary, fontSize = 15.sp),
+            textStyle = TextStyle(color = TextPrimary, fontSize = 14.5.sp),
             cursorBrush = SolidColor(TextPrimary),
             keyboardOptions = KeyboardOptions(imeAction = imeAction, keyboardType = keyboardType),
             keyboardActions = KeyboardActions(
@@ -100,6 +116,7 @@ fun PillTextField(
             modifier = Modifier
                 .weight(1f)
                 .onFocusChanged { state ->
+                    focused = state.isFocused
                     if (state.isFocused) {
                         field = field.copy(selection = TextRange(0, field.text.length))
                     }
@@ -110,7 +127,7 @@ fun PillTextField(
                         Text(
                             text = placeholder,
                             color = TextMuted,
-                            fontSize = 15.sp,
+                            fontSize = 14.5.sp,
                             maxLines = 1
                         )
                     }
@@ -126,7 +143,7 @@ fun PillTextField(
     }
 }
 
-/** The paste-a-link bar on the Home screen. */
+/** The paste a link bar on the Home screen. */
 @Composable
 fun LinkOmnibox(
     urlInput: String,
@@ -151,29 +168,29 @@ fun LinkOmnibox(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(
                     onClick = { if (urlInput.isBlank()) onPaste() else onUrlChange("") },
-                    modifier = Modifier.size(40.dp)
+                    modifier = Modifier.size(38.dp)
                 ) {
                     Icon(
                         imageVector = if (urlInput.isBlank()) Icons.Default.ContentPaste else Icons.Default.Close,
                         contentDescription = if (urlInput.isBlank()) "Paste" else "Clear",
                         tint = TextSecondary,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                 }
                 Spacer(modifier = Modifier.width(4.dp))
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
+                        .pressable(onClick = onInspect)
+                        .size(42.dp)
                         .clip(CircleShape)
-                        .background(SiphonPrimaryGradient)
-                        .clickable(onClick = onInspect),
+                        .background(SiphonPrimaryGradient),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                         contentDescription = "Inspect link",
                         tint = OnAccent,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(21.dp)
                     )
                 }
             }

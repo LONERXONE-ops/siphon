@@ -47,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -79,6 +80,9 @@ import com.lonerxone.siphon.ui.theme.DarkBackground
 import com.lonerxone.siphon.ui.theme.DarkBorder
 import com.lonerxone.siphon.ui.theme.DarkElevated
 import com.lonerxone.siphon.ui.theme.DarkSurface
+import com.lonerxone.siphon.ui.theme.SiphonCardBorderGradient
+import com.lonerxone.siphon.ui.theme.SiphonCardGradient
+import com.lonerxone.siphon.ui.theme.SiphonMediaScrim
 import com.lonerxone.siphon.ui.theme.TextMuted
 import com.lonerxone.siphon.ui.theme.TextPrimary
 import com.lonerxone.siphon.ui.theme.TextSecondary
@@ -132,7 +136,11 @@ fun HomeScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(DarkBackground)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(Color(0xFF101016), DarkBackground, DarkBackground)
+                )
+            )
     ) {
         LazyColumn(
             modifier = Modifier
@@ -220,9 +228,21 @@ fun HomeScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    StatTile(label = "Active", value = "${activeDownloads.size}", modifier = Modifier.weight(1f))
-                    StatTile(label = "Files", value = "$fileCount", modifier = Modifier.weight(1f))
-                    StatTile(label = "Saved", value = formatFileSize(totalBytes), modifier = Modifier.weight(1f))
+                    StatTile(
+                        label = "Downloading",
+                        value = "${activeDownloads.size} active",
+                        modifier = Modifier.weight(1f)
+                    )
+                    StatTile(
+                        label = "Library",
+                        value = "$fileCount files",
+                        modifier = Modifier.weight(1f)
+                    )
+                    StatTile(
+                        label = "Storage",
+                        value = formatFileSize(totalBytes),
+                        modifier = Modifier.weight(1f)
+                    )
                 }
 
                 val lowStorageMsg = remember(activeDownloads.size, fileCount) { viewModel.getLowStorageWarning() }
@@ -403,14 +423,15 @@ fun HomeScreen(
 private fun NetworkPill(isWifi: Boolean, ssid: String? = null) {
     val label = when {
         isWifi && !ssid.isNullOrBlank() -> ssid.take(14)
-        isWifi -> "Wi-Fi"
+        isWifi -> "WiFi"
         else -> "Mobile data"
     }
+    val shape = RoundedCornerShape(20.dp)
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(20.dp))
-            .background(DarkSurface)
-            .border(1.dp, DarkBorder, RoundedCornerShape(20.dp))
+            .clip(shape)
+            .background(SiphonCardGradient)
+            .border(1.dp, SiphonCardBorderGradient, shape)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -429,21 +450,24 @@ private fun NetworkPill(isWifi: Boolean, ssid: String? = null) {
 
 @Composable
 private fun StatTile(label: String, value: String, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(18.dp)
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
-            .background(DarkSurface)
-            .border(1.dp, DarkBorder, RoundedCornerShape(18.dp))
-            .padding(horizontal = 14.dp, vertical = 12.dp)
+            .clip(shape)
+            .background(SiphonCardGradient)
+            .border(1.dp, SiphonCardBorderGradient, shape)
+            .padding(horizontal = 13.dp, vertical = 12.dp)
     ) {
         Text(
             text = value,
-            fontSize = 18.sp,
+            fontSize = 15.5.sp,
             fontWeight = FontWeight.ExtraBold,
             color = TextPrimary,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
-        Text(text = label, fontSize = 11.sp, color = TextSecondary)
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(text = label, fontSize = 11.sp, color = TextSecondary, maxLines = 1)
     }
 }
 
@@ -574,7 +598,7 @@ private fun BackgroundAccessCard(onAllow: () -> Unit, onDismiss: () -> Unit) {
                     color = TextPrimary
                 )
                 Text(
-                    text = "Allow SIPHON to work in the background so Wi-Fi downloads can start on their own.",
+                    text = "Allow SIPHON to work in the background so WiFi downloads can start on their own.",
                     fontSize = 12.sp,
                     color = TextSecondary
                 )
@@ -757,10 +781,15 @@ fun RecentCompletedRow(
                 MediaThumbnail(item = item, modifier = Modifier.fillMaxSize())
                 Box(
                     modifier = Modifier
+                        .fillMaxSize()
+                        .background(SiphonMediaScrim)
+                )
+                Box(
+                    modifier = Modifier
                         .align(Alignment.BottomStart)
                         .padding(5.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(Color.Black.copy(alpha = 0.7f))
+                        .background(Color.Black.copy(alpha = 0.78f))
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 ) {
                     Text(

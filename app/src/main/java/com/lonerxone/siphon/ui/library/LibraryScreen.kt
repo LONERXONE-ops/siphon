@@ -1,6 +1,7 @@
 package com.lonerxone.siphon.ui.library
 
 import android.widget.Toast
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -49,6 +50,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -64,6 +66,7 @@ import com.lonerxone.siphon.ui.components.formatFileSize
 import com.lonerxone.siphon.ui.components.mediaKindOf
 import com.lonerxone.siphon.ui.components.openImages
 import com.lonerxone.siphon.ui.components.openMedia
+import com.lonerxone.siphon.ui.components.pressable
 import com.lonerxone.siphon.ui.components.shareMedia
 import com.lonerxone.siphon.ui.theme.AccentError
 import com.lonerxone.siphon.ui.theme.DarkBackground
@@ -72,6 +75,10 @@ import com.lonerxone.siphon.ui.theme.DarkElevated
 import com.lonerxone.siphon.ui.theme.DarkSurface
 import com.lonerxone.siphon.ui.theme.OnAccent
 import com.lonerxone.siphon.ui.theme.PrimaryGradientStart
+import com.lonerxone.siphon.ui.theme.SiphonCardBorderGradient
+import com.lonerxone.siphon.ui.theme.SiphonCardGradient
+import com.lonerxone.siphon.ui.theme.SiphonMediaScrim
+import com.lonerxone.siphon.ui.theme.SiphonMotion
 import com.lonerxone.siphon.ui.theme.TextMuted
 import com.lonerxone.siphon.ui.theme.TextPrimary
 import com.lonerxone.siphon.ui.theme.TextSecondary
@@ -94,7 +101,11 @@ fun LibraryScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(DarkBackground)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(Color(0xFF101016), DarkBackground, DarkBackground)
+                )
+            )
     ) {
         LazyVerticalGrid(
             columns = GridCells.Fixed(2),
@@ -391,19 +402,35 @@ fun FilterPill(
     isSelected: Boolean,
     onClick: () -> Unit
 ) {
+    val bg by animateColorAsState(
+        targetValue = if (isSelected) PrimaryGradientStart else DarkElevated,
+        animationSpec = SiphonMotion.fastTween(180),
+        label = "filterBg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (isSelected) PrimaryGradientStart else DarkBorder,
+        animationSpec = SiphonMotion.fastTween(180),
+        label = "filterBorder"
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (isSelected) OnAccent else TextSecondary,
+        animationSpec = SiphonMotion.fastTween(180),
+        label = "filterText"
+    )
+
     Box(
         modifier = Modifier
+            .pressable(onClick = onClick)
             .clip(RoundedCornerShape(20.dp))
-            .background(if (isSelected) PrimaryGradientStart else DarkElevated)
-            .border(1.dp, if (isSelected) PrimaryGradientStart else DarkBorder, RoundedCornerShape(20.dp))
-            .clickable(onClick = onClick)
+            .background(bg)
+            .border(1.dp, borderColor, RoundedCornerShape(20.dp))
             .padding(horizontal = 16.dp, vertical = 7.dp)
     ) {
         Text(
             text = label,
             fontSize = 12.sp,
             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-            color = if (isSelected) OnAccent else TextSecondary
+            color = textColor
         )
     }
 }
@@ -428,8 +455,8 @@ private fun LibraryTile(
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(18.dp))
-            .background(DarkSurface)
-            .border(1.dp, DarkBorder, RoundedCornerShape(18.dp))
+            .background(SiphonCardGradient)
+            .border(1.dp, SiphonCardBorderGradient, RoundedCornerShape(18.dp))
             .clickable(onClick = onOpen)
     ) {
         Box(
@@ -438,13 +465,19 @@ private fun LibraryTile(
                 .aspectRatio(16f / 10f)
         ) {
             MediaThumbnail(item = item, modifier = Modifier.fillMaxSize())
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(SiphonMediaScrim)
+            )
 
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .padding(8.dp)
                     .clip(RoundedCornerShape(6.dp))
-                    .background(Color.Black.copy(alpha = 0.7f))
+                    .background(Color.Black.copy(alpha = 0.78f))
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(6.dp))
                     .padding(horizontal = 7.dp, vertical = 3.dp)
             ) {
                 Text(text = kind, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.White)

@@ -26,11 +26,14 @@ import javax.inject.Singleton
 private data class Fmt(
     val id: String,
     val ext: String,
+    val protocol: String,
     val shortSide: Int,
     val bitrate: Double,
     val vcodec: String,
+    val acodec: String,
     val hasVideo: Boolean,
-    val hasAudio: Boolean,
+    val hasConfirmedAudio: Boolean,
+    val isAudioOnly: Boolean,
     val size: Long
 )
 
@@ -59,6 +62,8 @@ class YtDlpEngine @Inject constructor(
 
     private val sizeRegex = Regex("""of\s+~?\s*([\d.]+)\s*([KMGT]?i?B)""")
     private val speedRegex = Regex("""at\s+([\d.]+)\s*([KMGT]?i?B)/s""")
+    private val percentRegex = Regex("""(\d+(?:\.\d+)?)%""")
+    private val fragRegex = Regex("""frag\s+(\d+)/(\d+)""")
     private val ariaRegex = Regex("""([\d.]+)([KMGT]?i?B)/([\d.]+)([KMGT]?i?B)\((\d+)%\).*?DL:([\d.]+)([KMGT]?i?B)""")
     private val intermediateFileRegex = Regex("""\.f[\w-]+\.\w+$""")
 
@@ -119,12 +124,27 @@ class YtDlpEngine @Inject constructor(
             val rootSize = if (rootExact > 0L) rootExact else root.optLong("filesize_approx", 0L)
 
             val formats = buildFormatOptions(root, duration).ifEmpty {
+                val estAudio = if (duration > 0L) duration * 16_000L else 0L
                 listOf(
                     MediaFormat(
-                        formatId = "best",
-                        label = "Original quality",
+                        formatId = "bv*+ba/b",
+                        label = "Best quality (with audio)",
                         ext = rootExt,
                         fileSizeApprox = rootSize
+                    ),
+                    MediaFormat(
+                        formatId = "audio:mp3",
+                        label = "Audio only (MP3)",
+                        ext = "mp3",
+                        fileSizeApprox = estAudio,
+                        isAudioOnly = true
+                    ),
+                    MediaFormat(
+                        formatId = "audio:m4a",
+                        label = "Audio only (M4A)",
+                        ext = "m4a",
+                        fileSizeApprox = estAudio,
+                        isAudioOnly = true
                     )
                 )
             }
@@ -262,6 +282,7 @@ class YtDlpEngine @Inject constructor(
     }
 
     private fun buildFormatOptions(root: JSONObject, durationSeconds: Long): List<MediaFormat> {
+        val audioExts = setOf("m4a", "mp3", "opus", "ogg", "aac", "wav", "flac", "weba")
         val parsed = mutableListOf<Fmt>()
         val arr = root.optJSONArray("formats")
         if (arr != null) {
@@ -269,23 +290,28 @@ class YtDlpEngine @Inject constructor(
                 val f = arr.optJSONObject(i) ?: continue
                 val id = f.str("format_id")
                 if (id.isBlank()) continue
-                if (f.str("protocol").startsWith("mhtml")) continue
+                val protocol = f.str("protocol").lowercase()
+                if (protocol.startsWith("mhtml")) continue
                 if (f.str("format_note").equals("storyboard", ignoreCase = true)) continue
 
-                val vcodecRaw = f.str("vcodec")
-                val acodecRaw = f.str("acodec")
+                val ext = f.str("ext").lowercase()
+                val vcodecRaw = f.str("vcodec").lowercase()
+                val acodecRaw = f.str("acodec").lowercase()
                 val height = f.optInt("height", 0)
                 val width = f.optInt("width", 0)
-                val hasVideo = vcodecRaw != "none" && (vcodecRaw.isNotBlank() || height > 0)
-                val hasAudio = acodecRaw != "none" && (acodecRaw.isNotBlank() || hasVideo)
-                if (!hasVideo && !hasAudio) continue
-
-                val shortSide = if (width > 0 && height > 0) minOf(width, height) else height
                 val tbrRaw = f.optDouble("tbr", 0.0)
                 val abrRaw = f.optDouble("abr", 0.0)
                 val tbr = if (tbrRaw.isNaN()) 0.0 else tbrRaw
                 val abr = if (abrRaw.isNaN()) 0.0 else abrRaw
                 val bitrate = maxOf(tbr, abr)
+
+                val hasVideo = vcodecRaw != "none" && (vcodecRaw.isNotBlank() || height > 0 || width > 0)
+                val isAudioOnly = !hasVideo && acodecRaw != "none" &&
+                    (acodecRaw.isNotBlank() || abr > 0.0 || ext in audioExts)
+                val hasConfirmedAudio = acodecRaw != "none" && acodecRaw.isNotBlank()
+                if (!hasVideo && !isAudioOnly) continue
+
+                val shortSide = if (width > 0 && height > 0) minOf(width, height) else maxOf(height, width)
 
                 val exact = f.optLong("filesize", 0L)
                 val approx = f.optLong("filesize_approx", 0L)
@@ -296,15 +322,48 @@ class YtDlpEngine @Inject constructor(
                 }
                 val size = if (exact > 0L) exact else if (approx > 0L) approx else estimated
 
-                parsed.add(Fmt(id, f.str("ext"), shortSide, bitrate, vcodecRaw, hasVideo, hasAudio, size))
+                parsed.add(
+                    Fmt(
+                        id = id,
+                        ext = ext,
+                        protocol = protocol,
+                        shortSide = shortSide,
+                        bitrate = bitrate,
+                        vcodec = vcodecRaw,
+                        acodec = acodecRaw,
+                        hasVideo = hasVideo,
+                        hasConfirmedAudio = hasConfirmedAudio,
+                        isAudioOnly = isAudioOnly,
+                        size = size
+                    )
+                )
             }
         }
 
         val videos = parsed.filter { it.hasVideo }
-        val audios = parsed.filter { it.hasAudio && !it.hasVideo }
+        val audios = parsed.filter { it.isAudioOnly }
         val bestAudio = audios
-            .sortedWith(compareByDescending<Fmt> { it.ext == "m4a" }.thenByDescending { it.bitrate })
+            .sortedWith(
+                compareByDescending<Fmt> {
+                    it.ext == "m4a" || it.acodec.startsWith("mp4a") || it.acodec.startsWith("aac")
+                }.thenByDescending { it.bitrate }
+            )
             .firstOrNull()
+
+        fun isProgressiveMuxed(f: Fmt): Boolean {
+            val adaptive = f.protocol.contains("m3u8") ||
+                f.protocol.contains("dash") ||
+                f.protocol.contains("f4m")
+            if (adaptive) return false
+            if (f.acodec == "none") return false
+            if (f.hasConfirmedAudio) return true
+            // Progressive HTTP MP4/WebM on sites like X, TikTok, Instagram often omit acodec when already muxed
+            return (f.protocol == "https" || f.protocol == "http" || f.protocol.isBlank()) &&
+                f.ext in setOf("mp4", "webm", "mov", "mkv") &&
+                !f.id.contains("video", ignoreCase = true) &&
+                !f.id.startsWith("dash", ignoreCase = true) &&
+                !f.id.startsWith("hls", ignoreCase = true)
+        }
 
         val standard = listOf(2160, 1440, 1080, 720, 480, 360, 240)
         fun bucketOf(side: Int): Int = standard.firstOrNull { side >= it * 0.9 } ?: 240
@@ -313,31 +372,45 @@ class YtDlpEngine @Inject constructor(
         val options = mutableListOf<MediaFormat>()
         for (bucket in standard) {
             val group = groups[bucket] ?: continue
+            // Prefer progressive muxed streams with audio (e.g. X http-* MP4), then H.264/avc1, then highest bitrate
             val best = group
-                .sortedWith(compareByDescending<Fmt> { it.vcodec.startsWith("avc1") }.thenByDescending { it.bitrate })
+                .sortedWith(
+                    compareByDescending<Fmt> { isProgressiveMuxed(it) }
+                        .thenByDescending { it.vcodec.startsWith("avc1") || it.vcodec.contains("h264") || it.ext == "mp4" }
+                        .thenByDescending { it.bitrate }
+                )
                 .first()
+
+            val muxed = isProgressiveMuxed(best)
             val audio = bestAudio
-            val needsAudio = !best.hasAudio && audio != null
-            val selector = if (needsAudio && audio != null) best.id + "+" + audio.id else best.id
-            val totalSize = best.size + (if (needsAudio && audio != null) audio.size else 0L)
+            val selector = when {
+                muxed && best.hasConfirmedAudio -> best.id
+                muxed && audio == null -> best.id
+                muxed && audio != null -> "${best.id}/${best.id}+${audio.id}/bv*[height<=$bucket]+ba/b"
+                audio != null -> "${best.id}+${audio.id}/${best.id}+ba/bv*[height<=$bucket]+ba/b[height<=$bucket]/bv*+ba/b"
+                else -> "${best.id}+ba/${best.id}/bv*+ba/b"
+            }
+            val needsAudioSize = !muxed && audio != null
+            val totalSize = best.size + (if (needsAudioSize && audio != null) audio.size else 0L)
             options.add(
                 MediaFormat(
                     formatId = selector,
                     label = bucketLabel(bucket),
-                    ext = best.ext.ifBlank { "mp4" },
+                    ext = if (!muxed && audio != null) "mp4" else best.ext.ifBlank { "mp4" },
                     fileSizeApprox = totalSize,
                     resolution = "${bucket}p"
                 )
             )
         }
 
+        // Always provide Audio-only options for any media item (even on X / TikTok / Instagram where audio is muxed)
         val audioChoice = bestAudio
         if (audioChoice != null) {
             val audioExt = audioChoice.ext.ifBlank { "m4a" }
             options.add(
                 MediaFormat(
                     formatId = audioChoice.id,
-                    label = "Audio only (original)",
+                    label = "Audio only (Original)",
                     ext = audioExt,
                     fileSizeApprox = audioChoice.size,
                     isAudioOnly = true
@@ -354,6 +427,26 @@ class YtDlpEngine @Inject constructor(
                     )
                 )
             }
+        } else if (options.isNotEmpty()) {
+            val estAudioBytes = if (durationSeconds > 0L) durationSeconds * 16_000L else 0L
+            options.add(
+                MediaFormat(
+                    formatId = "audio:mp3",
+                    label = "Audio only (MP3)",
+                    ext = "mp3",
+                    fileSizeApprox = estAudioBytes,
+                    isAudioOnly = true
+                )
+            )
+            options.add(
+                MediaFormat(
+                    formatId = "audio:m4a",
+                    label = "Audio only (M4A)",
+                    ext = "m4a",
+                    fileSizeApprox = estAudioBytes,
+                    isAudioOnly = true
+                )
+            )
         }
 
         return options
@@ -424,7 +517,9 @@ class YtDlpEngine @Inject constructor(
     }
 
     private fun directSourceFor(infoFile: File, formatId: String): DirectSource? {
-        if (formatId.contains("+") || formatId.contains("/") || formatId.startsWith("audio:")) return null
+        if (formatId.contains("+") || formatId.startsWith("audio:")) return null
+        val primaryId = formatId.substringBefore("/")
+        if (primaryId.contains("+") || primaryId.startsWith("bv") || primaryId.startsWith("ba")) return null
         return try {
             val root = JSONObject(infoFile.readText())
             if (root.str("extractor_key").lowercase().contains("youtube")) return null
@@ -434,16 +529,19 @@ class YtDlpEngine @Inject constructor(
             if (arr != null) {
                 for (i in 0 until arr.length()) {
                     val o = arr.optJSONObject(i) ?: continue
-                    if (o.str("format_id") == formatId) {
+                    if (o.str("format_id") == primaryId) {
                         chosen = o
                         break
                     }
                 }
             }
-            val src: JSONObject = chosen ?: (if (formatId == "best") root else return null)
+            val src: JSONObject = chosen ?: (if (primaryId == "best") root else return null)
+
+            // Never bypass yt-dlp+FFmpeg if the chosen stream explicitly has no audio track
+            if (src.str("acodec").equals("none", ignoreCase = true)) return null
 
             val mediaUrl = src.str("url")
-            val protocol = src.str("protocol").ifBlank { "https" }
+            val protocol = src.str("protocol").ifBlank { "https" }.lowercase()
             if (!mediaUrl.startsWith("http")) return null
             if (protocol != "https" && protocol != "http") return null
             if (src.has("fragments")) return null
@@ -569,7 +667,7 @@ class YtDlpEngine @Inject constructor(
             partFile = part,
             isCancelled = { pausedIds.contains(request.id) },
             onProgress = { done, total, speed ->
-                val percent = if (total > 0L) done * 100f / total else 0f
+                val percent = if (total > 0L) (done * 96f / total).coerceIn(0f, 96f) else 0f
                 val eta = if (speed > 0L && total > done) (total - done) / speed else 0L
                 onProgress(
                     DownloadProgress(
@@ -589,7 +687,7 @@ class YtDlpEngine @Inject constructor(
         if (!part.renameTo(target)) throw IOException("Could not finish the file")
         onProgress(
             DownloadProgress(
-                progressPercent = 100f,
+                progressPercent = 96f,
                 bytesDownloaded = result.bytes,
                 totalBytes = result.bytes,
                 speedBps = 0L,
@@ -597,6 +695,33 @@ class YtDlpEngine @Inject constructor(
             )
         )
         return target
+    }
+
+    /**
+     * Checks whether aria2c is safe for this info JSON. Adaptive HLS/m3u8/DASH streams (like X,
+     * Reddit, Twitch) download and merge audio much more reliably with yt-dlp's native
+     * multi-fragment downloader than with external aria2c.
+     */
+    private fun canUseAria2c(infoFile: File, fid: String): Boolean {
+        return try {
+            val root = JSONObject(infoFile.readText())
+            val primaryIds = fid.substringBefore("/").split("+").map { it.trim() }.toSet()
+            val arr = root.optJSONArray("formats") ?: return false
+            var matchedAny = false
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                if (o.str("format_id") in primaryIds) {
+                    matchedAny = true
+                    val proto = o.str("protocol").lowercase()
+                    if (proto.contains("m3u8") || proto.contains("dash") || proto.contains("f4m") || o.has("fragments")) {
+                        return false
+                    }
+                }
+            }
+            matchedAny
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun runYtDlp(
@@ -611,12 +736,20 @@ class YtDlpEngine @Inject constructor(
             YoutubeDLRequest(request.url)
         }
 
+        val isAudioExtract = fid == "audio:mp3" || fid == "audio:m4a"
+        val useAria2c = infoFile != null && !isAudioExtract && canUseAria2c(infoFile, fid)
+
         ytdlRequest.apply {
             if (infoFile != null) {
-                val segs = request.segmentCount.coerceIn(1, 8)
                 addOption("--load-info-json", infoFile.absolutePath)
-                addOption("--downloader", "libaria2c.so")
-                addOption("--external-downloader-args", "aria2c:-x $segs -s $segs -k 1M --min-split-size=1M --file-allocation=none --max-tries=5 --retry-wait=1")
+                if (useAria2c) {
+                    val segs = request.segmentCount.coerceIn(1, 8)
+                    addOption("--downloader", "libaria2c.so")
+                    addOption(
+                        "--external-downloader-args",
+                        "aria2c:-x $segs -s $segs -k 1M --min-split-size=1M --file-allocation=none --max-tries=5 --retry-wait=1"
+                    )
+                }
             }
 
             val outTemplate = File(request.outputDir, "%(title).100s [%(id)s].%(ext)s").absolutePath
@@ -637,14 +770,24 @@ class YtDlpEngine @Inject constructor(
                 if (headerValue.isNotBlank()) addOption("--add-header", "$headerName:$headerValue")
             }
 
-            if (fid == "audio:mp3") {
-                addOption("-f", "bestaudio/best")
-                addOption("-x")
-                addOption("--audio-format", "mp3")
-                addOption("--audio-quality", "0")
-            } else {
-                val formatArg = if (fid.contains("/")) fid else fid + "/bv*+ba/b"
-                addOption("-f", formatArg)
+            when (fid) {
+                "audio:mp3" -> {
+                    addOption("-f", "bestaudio/best")
+                    addOption("-x")
+                    addOption("--audio-format", "mp3")
+                    addOption("--audio-quality", "0")
+                }
+                "audio:m4a" -> {
+                    addOption("-f", "bestaudio/best")
+                    addOption("-x")
+                    addOption("--audio-format", "m4a")
+                    addOption("--audio-quality", "0")
+                }
+                else -> {
+                    val formatArg = if (fid.contains("/")) fid else "$fid/bv*+ba/b"
+                    addOption("-f", formatArg)
+                    addOption("--merge-output-format", "mp4")
+                }
             }
 
             if (request.speedLimitKbps > 0) {
@@ -652,41 +795,150 @@ class YtDlpEngine @Inject constructor(
             }
         }
 
+        // Smooth, strictly monotonic multi-stream progress tracking (handles yt-dlp, aria2c, HLS frags, and FFmpeg merge)
+        val expectsDualStream = !isAudioExtract && (fid.contains("+") || fid.contains("bv*+ba"))
+        var streamIndex = 0
+        var lastRawPct = 0f
+        var highestMappedPct = 0f
+        var currentStreamTotal = 0L
+        var accumulatedCompletedBytes = 0L
+        var lastTotalEmitted = 0L
+        var lastDoneEmitted = 0L
+        var smoothSpeed = 0L
+
+        fun toBytes(n: String, u: String): Long {
+            val v = n.toDoubleOrNull() ?: return 0L
+            val mul = when (u.uppercase().take(1)) {
+                "K" -> 1024.0
+                "M" -> 1024.0 * 1024.0
+                "G" -> 1024.0 * 1024.0 * 1024.0
+                "T" -> 1024.0 * 1024.0 * 1024.0 * 1024.0
+                else -> 1.0
+            }
+            return (v * mul).toLong()
+        }
+
         YoutubeDL.getInstance().execute(
             request = ytdlRequest,
             processId = request.id
         ) { progress, etaInSeconds, line ->
-            val eta = etaInSeconds.toLong()
             val text = line ?: ""
-            fun toBytes(n: String, u: String): Long {
-                val v = n.toDoubleOrNull() ?: return 0L
-                val mul = when (u.uppercase().take(1)) {
-                    "K" -> 1024.0
-                    "M" -> 1024.0 * 1024.0
-                    "G" -> 1024.0 * 1024.0 * 1024.0
-                    "T" -> 1024.0 * 1024.0 * 1024.0 * 1024.0
-                    else -> 1.0
-                }
-                return (v * mul).toLong()
+
+            // Detect post-processing (FFmpeg audio merge / MP3 extraction / metadata)
+            if (text.contains("[Merger]", ignoreCase = true) ||
+                text.contains("[Fixup", ignoreCase = true) ||
+                text.contains("[ExtractAudio]", ignoreCase = true) ||
+                text.contains("[Metadata]", ignoreCase = true)
+            ) {
+                val mergePct = maxOf(highestMappedPct, 96.5f)
+                highestMappedPct = mergePct
+                onProgress(
+                    DownloadProgress(
+                        progressPercent = mergePct,
+                        bytesDownloaded = maxOf(lastDoneEmitted, lastTotalEmitted),
+                        totalBytes = lastTotalEmitted,
+                        speedBps = 0L,
+                        etaSeconds = 0L
+                    )
+                )
+                return@execute
             }
+
+            // Detect transition from video stream -> audio stream
+            if (text.contains("[download] Destination:", ignoreCase = true)) {
+                if (lastRawPct > 15f || currentStreamTotal > 0L) {
+                    streamIndex++
+                    accumulatedCompletedBytes += currentStreamTotal
+                    currentStreamTotal = 0L
+                    lastRawPct = 0f
+                }
+                return@execute
+            }
+
+            val ariaMatch = ariaRegex.find(text)
             val sizeMatch = sizeRegex.find(text)
             val speedMatch = speedRegex.find(text)
-            val ariaMatch = ariaRegex.find(text)
+            val fragMatch = fragRegex.find(text)
 
-            var sizeBytes = sizeMatch?.let { toBytes(it.groupValues[1], it.groupValues[2]) } ?: 0L
-            var speedBytes = speedMatch?.let { toBytes(it.groupValues[1], it.groupValues[2]) } ?: 0L
+            var rawPct = -1f
+            var streamSize = 0L
+            var streamDone = 0L
+            var speedBytes = 0L
+
             if (ariaMatch != null) {
-                sizeBytes = toBytes(ariaMatch.groupValues[3], ariaMatch.groupValues[4])
+                streamDone = toBytes(ariaMatch.groupValues[1], ariaMatch.groupValues[2])
+                streamSize = toBytes(ariaMatch.groupValues[3], ariaMatch.groupValues[4])
+                rawPct = ariaMatch.groupValues[5].toFloatOrNull()
+                    ?: if (streamSize > 0L) (streamDone * 100f / streamSize) else -1f
                 speedBytes = toBytes(ariaMatch.groupValues[6], ariaMatch.groupValues[7])
+            } else {
+                rawPct = when {
+                    progress in 0f..100f -> progress
+                    text.contains("[download]") -> percentRegex.find(text)?.groupValues?.get(1)?.toFloatOrNull() ?: -1f
+                    else -> -1f
+                }
+                if (rawPct < 0f && fragMatch != null) {
+                    val cur = fragMatch.groupValues[1].toFloatOrNull() ?: 0f
+                    val tot = fragMatch.groupValues[2].toFloatOrNull() ?: 0f
+                    if (tot > 0f) rawPct = (cur * 100f / tot).coerceIn(0f, 100f)
+                }
+                streamSize = sizeMatch?.let { toBytes(it.groupValues[1], it.groupValues[2]) } ?: 0L
+                speedBytes = speedMatch?.let { toBytes(it.groupValues[1], it.groupValues[2]) } ?: 0L
+                if (streamSize > 0L && rawPct >= 0f) {
+                    streamDone = (streamSize * rawPct / 100.0).toLong()
+                }
+            }
+
+            // Skip non-progress log lines so they never reset the bar to 0%
+            if (rawPct < 0f) return@execute
+
+            // Secondary stream detection if yt-dlp restarted 0% after a stream finished
+            if (expectsDualStream && streamIndex == 0 && lastRawPct >= 90f && rawPct < 15f) {
+                streamIndex = 1
+                accumulatedCompletedBytes += currentStreamTotal
+                currentStreamTotal = 0L
+            }
+            lastRawPct = rawPct
+
+            if (streamSize > 0L) {
+                currentStreamTotal = maxOf(currentStreamTotal, streamSize)
+            }
+            val effectiveStreamTotal = if (currentStreamTotal > 0L) currentStreamTotal else streamSize
+            val effectiveStreamDone = if (streamDone > 0L) streamDone else (effectiveStreamTotal * rawPct / 100.0).toLong()
+
+            val mappedPct = when {
+                expectsDualStream -> {
+                    if (streamIndex == 0) (rawPct * 0.84f)
+                    else (84f + rawPct * 0.12f)
+                }
+                isAudioExtract -> rawPct * 0.88f
+                else -> rawPct * 0.96f
+            }.coerceIn(0f, 96.5f)
+
+            highestMappedPct = maxOf(highestMappedPct, mappedPct)
+
+            if (speedBytes > 0L) {
+                smoothSpeed = if (smoothSpeed == 0L) speedBytes else (speedBytes * 35 + smoothSpeed * 65) / 100
+            }
+
+            val totalBytesNow = maxOf(lastTotalEmitted, accumulatedCompletedBytes + effectiveStreamTotal)
+            val doneBytesNow = maxOf(lastDoneEmitted, accumulatedCompletedBytes + effectiveStreamDone)
+            lastTotalEmitted = totalBytesNow
+            lastDoneEmitted = if (totalBytesNow > 0L) doneBytesNow.coerceAtMost(totalBytesNow) else doneBytesNow
+
+            val computedEta = when {
+                etaInSeconds > 0L -> etaInSeconds.toLong()
+                smoothSpeed > 0L && totalBytesNow > lastDoneEmitted -> (totalBytesNow - lastDoneEmitted) / smoothSpeed
+                else -> 0L
             }
 
             onProgress(
                 DownloadProgress(
-                    progressPercent = progress,
-                    bytesDownloaded = (sizeBytes * progress / 100.0).toLong(),
-                    totalBytes = sizeBytes,
-                    speedBps = speedBytes,
-                    etaSeconds = eta
+                    progressPercent = highestMappedPct,
+                    bytesDownloaded = lastDoneEmitted,
+                    totalBytes = lastTotalEmitted,
+                    speedBps = smoothSpeed,
+                    etaSeconds = computedEta
                 )
             )
         }

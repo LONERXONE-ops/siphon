@@ -38,8 +38,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -81,6 +83,7 @@ import com.lonerxone.siphon.ui.theme.DarkElevated
 import com.lonerxone.siphon.ui.theme.DarkSurface
 import com.lonerxone.siphon.ui.theme.OnAccent
 import com.lonerxone.siphon.ui.theme.PrimaryGradientStart
+import com.lonerxone.siphon.ui.theme.SiphonMediaScrim
 import com.lonerxone.siphon.ui.theme.TextMuted
 import com.lonerxone.siphon.ui.theme.TextPrimary
 import com.lonerxone.siphon.ui.theme.TextSecondary
@@ -225,7 +228,7 @@ fun AddLinkBottomSheet(
                                     TextButton(
                                         onClick = { onDownloadLater(state.metadata, state.formatId, null, defaultRuleId) }
                                     ) {
-                                        Text(text = "Wait for Wi-Fi", color = AccentWarning)
+                                        Text(text = "Wait for WiFi", color = AccentWarning)
                                     }
                                 },
                                 containerColor = DarkElevated
@@ -541,11 +544,16 @@ private fun MetadataContent(
             AsyncImage(
                 model = ImageRequest.Builder(context)
                     .data(metadata.thumbnailUrl)
-                    .crossfade(400)
+                    .crossfade(320)
                     .build(),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(SiphonMediaScrim)
             )
         } else {
             Icon(
@@ -564,7 +572,8 @@ private fun MetadataContent(
                     .align(Alignment.BottomEnd)
                     .padding(10.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(Color.Black.copy(alpha = 0.75f))
+                    .background(Color.Black.copy(alpha = 0.80f))
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(8.dp))
                     .padding(horizontal = 8.dp, vertical = 3.dp)
             ) {
                 Text(
@@ -594,10 +603,13 @@ private fun MetadataContent(
         color = TextSecondary
     )
 
-    Spacer(modifier = Modifier.height(18.dp))
+    Spacer(modifier = Modifier.height(16.dp))
+
+    val videoFormats = metadata.formats.filter { !it.isAudioOnly }
+    val audioFormats = metadata.formats.filter { it.isAudioOnly }
 
     Text(
-        text = if (metadata.formats.size > 1) "Choose quality" else "Ready to download",
+        text = if (metadata.formats.size > 1) "Choose quality or audio" else "Ready to download",
         fontSize = 12.sp,
         fontWeight = FontWeight.SemiBold,
         color = TextSecondary
@@ -606,15 +618,41 @@ private fun MetadataContent(
 
     Column(
         modifier = Modifier
-            .heightIn(max = 260.dp)
+            .heightIn(max = 270.dp)
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        metadata.formats.forEachIndexed { index, format ->
+        videoFormats.forEachIndexed { index, format ->
             QualityRow(
                 format = format,
                 isSelected = format.formatId == selectedId,
-                isBest = index == 0 && !format.isAudioOnly && metadata.formats.size > 1,
+                isBest = index == 0 && videoFormats.size > 1,
+                onClick = { selectedId = format.formatId }
+            )
+        }
+        if (audioFormats.isNotEmpty() && videoFormats.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Default.MusicNote,
+                    contentDescription = null,
+                    tint = TextSecondary,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Audio only",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextSecondary
+                )
+            }
+        }
+        audioFormats.forEach { format ->
+            QualityRow(
+                format = format,
+                isSelected = format.formatId == selectedId,
+                isBest = false,
                 onClick = { selectedId = format.formatId }
             )
         }
@@ -782,11 +820,20 @@ private fun QualityRow(
                         }
                     }
                 }
-                Text(
-                    text = format.ext.uppercase(),
-                    fontSize = 11.sp,
-                    color = TextMuted
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = if (format.isAudioOnly) Icons.Default.MusicNote else Icons.Default.VolumeUp,
+                        contentDescription = null,
+                        tint = TextMuted,
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = if (format.isAudioOnly) "${format.ext.uppercase()} audio" else "${format.ext.uppercase()} with audio",
+                        fontSize = 11.sp,
+                        color = TextMuted
+                    )
+                }
             }
         }
 

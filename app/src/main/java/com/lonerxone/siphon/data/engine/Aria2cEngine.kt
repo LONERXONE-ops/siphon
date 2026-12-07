@@ -166,7 +166,7 @@ class Aria2cEngine @Inject constructor(
                 partFile = part,
                 isCancelled = { activeStreams[request.id] == true },
                 onProgress = { done, total, speed ->
-                    val percent = if (total > 0L) done * 100f / total else 0f
+                    val percent = if (total > 0L) (done * 96f / total).coerceIn(0f, 96f) else 0f
                     val eta = if (speed > 0L && total > done) (total - done) / speed else 0L
                     onProgress(
                         DownloadProgress(
@@ -192,7 +192,7 @@ class Aria2cEngine @Inject constructor(
 
             onProgress(
                 DownloadProgress(
-                    progressPercent = 100f,
+                    progressPercent = 96f,
                     bytesDownloaded = result.bytes,
                     totalBytes = result.bytes,
                     speedBps = 0L,

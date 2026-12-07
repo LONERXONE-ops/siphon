@@ -1,7 +1,6 @@
 package com.lonerxone.siphon.ui.components
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -12,8 +11,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import com.lonerxone.siphon.ui.theme.SiphonMotion
 
-/** A click that shrinks the element slightly and gives a small vibration. Put it first in the chain. */
+/** Tactile spring press with subtle scale, alpha dim, and light haptic tick. Put first in modifier chain. */
 @Composable
 fun Modifier.pressable(
     enabled: Boolean = true,
@@ -23,9 +23,14 @@ fun Modifier.pressable(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed && enabled) 0.95f else 1f,
-        animationSpec = tween(90),
+        targetValue = if (pressed && enabled) 0.96f else 1f,
+        animationSpec = SiphonMotion.snappySpring(),
         label = "pressScale"
+    )
+    val pressAlpha by animateFloatAsState(
+        targetValue = if (pressed && enabled) 0.90f else 1f,
+        animationSpec = SiphonMotion.fastTween(90),
+        label = "pressAlpha"
     )
     val feedback = LocalHapticFeedback.current
 
@@ -33,6 +38,7 @@ fun Modifier.pressable(
         .graphicsLayer {
             scaleX = scale
             scaleY = scale
+            alpha = pressAlpha
         }
         .clickable(interactionSource = interaction, indication = null, enabled = enabled) {
             if (haptic) feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)

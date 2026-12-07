@@ -11,6 +11,7 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -61,6 +62,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -71,6 +74,7 @@ import com.lonerxone.siphon.ui.components.BrandMark
 import com.lonerxone.siphon.ui.components.ExpandableCard
 import com.lonerxone.siphon.ui.components.SiphonSecondaryButton
 import com.lonerxone.siphon.ui.components.formatFileSize
+import com.lonerxone.siphon.ui.components.pressable
 import com.lonerxone.siphon.ui.theme.AccentError
 import com.lonerxone.siphon.ui.theme.AccentSuccess
 import com.lonerxone.siphon.ui.theme.AccentWarning
@@ -80,6 +84,7 @@ import com.lonerxone.siphon.ui.theme.DarkElevated
 import com.lonerxone.siphon.ui.theme.OnAccent
 import com.lonerxone.siphon.ui.theme.PrimaryGradientEnd
 import com.lonerxone.siphon.ui.theme.PrimaryGradientStart
+import com.lonerxone.siphon.ui.theme.SiphonMotion
 import com.lonerxone.siphon.ui.theme.TextMuted
 import com.lonerxone.siphon.ui.theme.TextPrimary
 import com.lonerxone.siphon.ui.theme.TextSecondary
@@ -187,7 +192,11 @@ fun SettingsScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(DarkBackground)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(Color(0xFF101016), DarkBackground, DarkBackground)
+                )
+            )
     ) {
         LazyColumn(
             modifier = Modifier
@@ -202,7 +211,15 @@ fun SettingsScreen(
                     fontWeight = FontWeight.ExtraBold,
                     color = TextPrimary
                 )
-                Spacer(modifier = Modifier.height(22.dp))
+                Text(
+                    text = "Storage, network speed, engine and app updates",
+                    fontSize = 12.sp,
+                    color = TextSecondary
+                )
+                Spacer(modifier = Modifier.height(20.dp))
+
+                SettingsGroupLabel("STORAGE AND BACKGROUND")
+                Spacer(modifier = Modifier.height(8.dp))
 
                 // ---------------- Save location
                 ExpandableCard(
@@ -304,10 +321,12 @@ fun SettingsScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(20.dp))
+                SettingsGroupLabel("NETWORK AND SPEED")
+                Spacer(modifier = Modifier.height(8.dp))
 
                 // ---------------- Network and waitlist
-                val defaultRuleName = prefs.defaultWaitlistRuleId?.let { id -> rules.firstOrNull { it.id == id }?.name } ?: "Any Wi-Fi"
+                val defaultRuleName = prefs.defaultWaitlistRuleId?.let { id -> rules.firstOrNull { it.id == id }?.name } ?: "Any WiFi"
                 ExpandableCard(
                     title = "Network and waitlist",
                     icon = Icons.Default.Wifi,
@@ -414,7 +433,9 @@ fun SettingsScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(20.dp))
+                SettingsGroupLabel("ENGINE AND UPDATES")
+                Spacer(modifier = Modifier.height(8.dp))
 
                 // ---------------- Download engine
                 ExpandableCard(
@@ -470,7 +491,9 @@ fun SettingsScreen(
                 // ---------------- App updates
                 UpdateSection()
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(20.dp))
+                SettingsGroupLabel("SYSTEM")
+                Spacer(modifier = Modifier.height(8.dp))
 
                 // ---------------- Diagnostics & crash logs
                 ExpandableCard(
@@ -687,24 +710,52 @@ fun SettingsScreen(
 }
 
 @Composable
+private fun SettingsGroupLabel(text: String) {
+    Text(
+        text = text,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 1.4.sp,
+        color = TextMuted,
+        modifier = Modifier.padding(start = 4.dp)
+    )
+}
+
+@Composable
 private fun SettingChip(
     label: String,
     selected: Boolean,
     onClick: () -> Unit
 ) {
+    val bg by animateColorAsState(
+        targetValue = if (selected) PrimaryGradientStart else DarkElevated,
+        animationSpec = SiphonMotion.fastTween(180),
+        label = "chipBg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) PrimaryGradientStart else DarkBorder,
+        animationSpec = SiphonMotion.fastTween(180),
+        label = "chipBorder"
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (selected) OnAccent else TextSecondary,
+        animationSpec = SiphonMotion.fastTween(180),
+        label = "chipText"
+    )
+
     Box(
         modifier = Modifier
+            .pressable(onClick = onClick)
             .clip(RoundedCornerShape(16.dp))
-            .background(if (selected) PrimaryGradientStart else DarkElevated)
-            .border(1.dp, if (selected) PrimaryGradientStart else DarkBorder, RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .background(bg)
+            .border(1.dp, borderColor, RoundedCornerShape(16.dp))
+            .padding(horizontal = 13.dp, vertical = 7.dp)
     ) {
         Text(
             text = label,
             fontSize = 12.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = if (selected) OnAccent else TextSecondary
+            color = textColor
         )
     }
 }
