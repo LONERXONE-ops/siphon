@@ -97,7 +97,12 @@ class DownloadService : Service() {
 
         val job = serviceScope.launch {
             val item = downloadDao.getById(downloadId) ?: return@launch
-            promoteToForeground(item)
+            promoteToForeground(activeJobs.size.coerceAtLeast(1))
+            notificationHelper.updateProgressNotification(
+                item = item,
+                speedFormatted = "Starting",
+                etaFormatted = ""
+            )
             acquireWakeLock()
 
             downloadDao.updateStatus(downloadId, DownloadStatus.DOWNLOADING, pausedByUser = false)
@@ -260,6 +265,13 @@ class DownloadService : Service() {
                             )
                             downloadDao.update(completedItem)
                             File(storageManager.getStagingDirectory(), downloadId).deleteRecursively()
+                            notificationHelper.updateProgressNotification(
+                                item = completedItem.copy(progress = 100f),
+                                speedFormatted = "Saving",
+                                etaFormatted = ""
+                            )
+                            delay(80L)
+                            notificationHelper.cancelProgressNotification(downloadId)
                             notificationHelper.showDownloadCompletedNotification(
                                 item = completedItem,
                                 sizeFormatted = com.lonerxone.siphon.ui.components.formatFileSize(finalFileSize)
@@ -267,6 +279,7 @@ class DownloadService : Service() {
                         },
                         onFailure = { err ->
                             com.lonerxone.siphon.data.logging.AppLogger.log("SAVE", "Failed saving ${item.title}: ${err.message}")
+                            notificationHelper.cancelProgressNotification(downloadId)
                             downloadDao.updateStatus(
                                 downloadId,
                                 DownloadStatus.FAILED,
@@ -282,6 +295,7 @@ class DownloadService : Service() {
                     val isPaused = st == DownloadStatus.PAUSED_BY_USER ||
                         st == DownloadStatus.PAUSED_NO_WIFI ||
                         st == DownloadStatus.PAUSED_NO_STORAGE
+                    notificationHelper.cancelProgressNotification(downloadId)
                     if (st == DownloadStatus.PAUSED_BY_USER && latest != null) {
                         notificationHelper.showPausedNotification(latest)
                     } else if (!isPaused) {
@@ -301,6 +315,9 @@ class DownloadService : Service() {
         }
 
         activeJobs[downloadId] = job
+        if (activeJobs.size > 1) {
+            notificationHelper.updateForegroundSummary(activeJobs.size)
+        }
     }
 
     private fun pauseDownloadJob(downloadId: String) {
@@ -310,6 +327,7 @@ class DownloadService : Service() {
             engine.pause(downloadId)
             activeJobs[downloadId]?.cancel()
             activeJobs.remove(downloadId)
+            notificationHelper.cancelProgressNotification(downloadId)
             checkAllJobsFinished()
         }
     }
@@ -320,18 +338,15 @@ class DownloadService : Service() {
             engine.cancel(downloadId)
             activeJobs[downloadId]?.cancel()
             activeJobs.remove(downloadId)
+            notificationHelper.cancelProgressNotification(downloadId)
             downloadDao.deleteById(downloadId)
             File(storageManager.getStagingDirectory(), downloadId).deleteRecursively()
             checkAllJobsFinished()
         }
     }
 
-    private fun promoteToForeground(item: DownloadItem) {
-        val notification = notificationHelper.buildDownloadProgressNotification(
-            item = item,
-            speedFormatted = "Starting...",
-            etaFormatted = ""
-        )
+    private fun promoteToForeground(activeCount: Int) {
+        val notification = notificationHelper.buildForegroundSummaryNotification(activeCount)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
                 NotificationHelper.DOWNLOAD_NOTIFICATION_ID,
@@ -350,6 +365,8 @@ class DownloadService : Service() {
             releaseWakeLock()
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
+        } else {
+            notificationHelper.updateForegroundSummary(activeJobs.size)
         }
     }
 
@@ -374,6 +391,7 @@ class DownloadService : Service() {
     override fun onTimeout(startId: Int, fgsType: Int) {
         activeJobs.forEach { (id, job) ->
             job.cancel()
+            notificationHelper.cancelProgressNotification(id)
         }
         activeJobs.clear()
         releaseWakeLock()

@@ -6,6 +6,7 @@ import android.database.Cursor
 import android.net.Uri
 import android.os.Bundle
 import com.lonerxone.siphon.SiphonApp
+import com.lonerxone.siphon.data.db.dao.DownloadDao
 import com.lonerxone.siphon.data.engine.model.MediaFormat
 import com.lonerxone.siphon.data.engine.model.MediaMetadata
 import com.lonerxone.siphon.data.logging.AppLogger
@@ -15,6 +16,7 @@ import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -30,6 +32,7 @@ class SiphonBridgeProvider : ContentProvider() {
     @InstallIn(SingletonComponent::class)
     interface BridgeEntryPoint {
         fun downloadRepository(): DownloadRepository
+        fun downloadDao(): DownloadDao
         fun networkMonitor(): NetworkMonitor
     }
 
@@ -44,14 +47,41 @@ class SiphonBridgeProvider : ContentProvider() {
         }
 
         val repo = entry.downloadRepository()
+        val dao = entry.downloadDao()
         val net = entry.networkMonitor()
 
         return when (method) {
             METHOD_PING -> Bundle().apply {
                 val state = net.getCurrentState()
+                val activeCount = runBlocking { dao.getActiveDownloadCount() }
                 putBoolean(KEY_OK, true)
                 putBoolean(KEY_IS_WIFI, state.isWifi)
                 putString(KEY_SSID, state.ssid)
+                putInt(KEY_ACTIVE_COUNT, activeCount)
+            }
+
+            METHOD_ACTIVE_DOWNLOADS -> runBlocking {
+                val active = dao.getActiveDownloads().first()
+                val arr = JSONArray()
+                active.forEach { d ->
+                    arr.put(
+                        JSONObject().apply {
+                            put("id", d.id)
+                            put("title", d.title)
+                            put("site", d.site)
+                            put("progress", d.progress.toDouble())
+                            put("speedBps", d.speedBps)
+                            put("etaSeconds", d.etaSeconds)
+                            put("status", d.status.name)
+                            put("formatLabel", d.formatLabel.orEmpty())
+                        }
+                    )
+                }
+                Bundle().apply {
+                    putBoolean(KEY_OK, true)
+                    putInt(KEY_ACTIVE_COUNT, active.size)
+                    putString(KEY_ACTIVE_JSON, arr.toString())
+                }
             }
 
             METHOD_INSPECT -> {
@@ -65,6 +95,16 @@ class SiphonBridgeProvider : ContentProvider() {
                         onSuccess = { meta ->
                             val formatsArr = JSONArray()
                             meta.formats.forEach { f ->
+                                val lowerExt = f.ext.lowercase()
+                                val lowerLabel = f.label.lowercase()
+                                val isGif = lowerExt == "gif" || f.formatId.startsWith("gif:") || lowerLabel.contains("gif")
+                                val mediaKind = when {
+                                    isGif -> "GIF"
+                                    f.isAudioOnly || lowerExt in setOf("mp3", "m4a", "aac", "opus", "ogg", "flac", "wav") -> "AUDIO"
+                                    lowerExt in setOf("jpg", "jpeg", "png", "webp", "avif", "heic") || f.formatId.startsWith("img:") -> "IMAGE"
+                                    lowerExt in setOf("mp4", "mkv", "webm", "mov", "m4v", "ts") || f.formatId.startsWith("vid:") -> "VIDEO"
+                                    else -> "FILE"
+                                }
                                 formatsArr.put(
                                     JSONObject().apply {
                                         put("formatId", f.formatId)
@@ -73,10 +113,13 @@ class SiphonBridgeProvider : ContentProvider() {
                                         put("sizeBytes", f.fileSizeApprox)
                                         put("formattedSize", f.formattedSize)
                                         put("isAudioOnly", f.isAudioOnly)
+                                        put("isGif", isGif)
+                                        put("mediaKind", mediaKind)
                                     }
                                 )
                             }
                             val netState = net.getCurrentState()
+                            val activeCount = dao.getActiveDownloadCount()
                             Bundle().apply {
                                 putBoolean(KEY_OK, true)
                                 putString(KEY_URL, meta.url)
@@ -87,6 +130,7 @@ class SiphonBridgeProvider : ContentProvider() {
                                 putString(KEY_FORMATTED_DURATION, meta.formattedDuration)
                                 putBoolean(KEY_IS_DIRECT, meta.isDirectFile)
                                 putBoolean(KEY_IS_WIFI, netState.isWifi)
+                                putInt(KEY_ACTIVE_COUNT, activeCount)
                                 putString(KEY_FORMATS_JSON, formatsArr.toString())
                             }
                         },
@@ -205,6 +249,9 @@ class SiphonBridgeProvider : ContentProvider() {
         const val METHOD_PING = "ping"
         const val METHOD_INSPECT = "inspect"
         const val METHOD_ENQUEUE = "enqueue"
+        const val METHOD_ACTIVE_DOWNLOADS = "active_downloads"
+        const val KEY_ACTIVE_COUNT = "activeCount"
+        const val KEY_ACTIVE_JSON = "activeJson"
 
         const val MODE_WIFI_ONLY = "WIFI_ONLY"
         const val MODE_MOBILE_DATA_NOW = "MOBILE_DATA_NOW"

@@ -25,8 +25,12 @@ class NotificationHelper @Inject constructor(
     companion object {
         const val CHANNEL_DOWNLOADS = "siphon_active_downloads"
         const val CHANNEL_WAITLIST = "siphon_waitlist_alerts"
+        const val GROUP_DOWNLOADS = "com.lonerxone.siphon.DOWNLOADS_GROUP"
         const val DOWNLOAD_NOTIFICATION_ID = 1001
         const val WAITLIST_NOTIFICATION_ID = 1002
+
+        fun progressNotificationId(downloadId: String): Int =
+            1100 + (downloadId.hashCode() and 0x3FF)
     }
 
     init {
@@ -57,21 +61,49 @@ class NotificationHelper @Inject constructor(
         }
     }
 
-    fun buildDownloadProgressNotification(
-        item: DownloadItem,
-        speedFormatted: String,
-        etaFormatted: String
-    ): Notification {
+    fun buildForegroundSummaryNotification(activeCount: Int): Notification {
         val contentIntent = PendingIntent.getActivity(
             context,
             0,
             Intent(context, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val label = if (activeCount <= 1) "SIPHON downloading" else "$activeCount downloads running"
+        return NotificationCompat.Builder(context, CHANNEL_DOWNLOADS)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle(label)
+            .setContentText("Tap to open SIPHON")
+            .setContentIntent(contentIntent)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setGroup(GROUP_DOWNLOADS)
+            .setGroupSummary(true)
+            .build()
+    }
+
+    fun updateForegroundSummary(activeCount: Int) {
+        notificationManager.notify(
+            DOWNLOAD_NOTIFICATION_ID,
+            buildForegroundSummaryNotification(activeCount)
+        )
+    }
+
+    fun buildDownloadProgressNotification(
+        item: DownloadItem,
+        speedFormatted: String,
+        etaFormatted: String
+    ): Notification {
+        val baseCode = progressNotificationId(item.id) * 4
+        val contentIntent = PendingIntent.getActivity(
+            context,
+            baseCode,
+            Intent(context, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
 
         val pauseIntent = PendingIntent.getService(
             context,
-            1,
+            baseCode + 1,
             Intent(context, DownloadService::class.java).apply {
                 action = DownloadService.ACTION_PAUSE
                 putExtra(DownloadService.EXTRA_DOWNLOAD_ID, item.id)
@@ -81,7 +113,7 @@ class NotificationHelper @Inject constructor(
 
         val cancelIntent = PendingIntent.getService(
             context,
-            2,
+            baseCode + 2,
             Intent(context, DownloadService::class.java).apply {
                 action = DownloadService.ACTION_CANCEL
                 putExtra(DownloadService.EXTRA_DOWNLOAD_ID, item.id)
@@ -90,7 +122,9 @@ class NotificationHelper @Inject constructor(
         )
 
         val progressInt = item.progress.toInt().coerceIn(0, 100)
-        val contentText = "$speedFormatted • $etaFormatted"
+        val contentText = listOf(speedFormatted.trim(), etaFormatted.trim())
+            .filter { it.isNotEmpty() }
+            .joinToString(" · ")
 
         return NotificationCompat.Builder(context, CHANNEL_DOWNLOADS)
             .setSmallIcon(android.R.drawable.stat_sys_download)
@@ -100,6 +134,7 @@ class NotificationHelper @Inject constructor(
             .setProgress(100, progressInt, progressInt == 0)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            .setGroup(GROUP_DOWNLOADS)
             .addAction(
                 android.R.drawable.ic_media_pause,
                 context.getString(R.string.action_pause),
@@ -202,7 +237,11 @@ class NotificationHelper @Inject constructor(
 
     fun updateProgressNotification(item: DownloadItem, speedFormatted: String, etaFormatted: String) {
         val notification = buildDownloadProgressNotification(item, speedFormatted, etaFormatted)
-        notificationManager.notify(DOWNLOAD_NOTIFICATION_ID, notification)
+        notificationManager.notify(progressNotificationId(item.id), notification)
+    }
+
+    fun cancelProgressNotification(downloadId: String) {
+        notificationManager.cancel(progressNotificationId(downloadId))
     }
 
     fun cancelDownloadNotification() {
