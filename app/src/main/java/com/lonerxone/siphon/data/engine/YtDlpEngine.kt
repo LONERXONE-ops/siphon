@@ -417,6 +417,20 @@ class YtDlpEngine @Inject constructor(
             )
         }
 
+        // Offer animated GIF conversion for short clips (<= 30s) and X/Twitter GIF videos
+        val isShortOrSilentGif = (durationSeconds in 1L..30L) ||
+            (options.isNotEmpty() && audios.isEmpty() && videos.any { it.id.contains("gif", ignoreCase = true) || root.str("webpage_url").contains("x.com") || root.str("webpage_url").contains("twitter.com") })
+        if (options.isNotEmpty() && isShortOrSilentGif) {
+            options.add(
+                MediaFormat(
+                    formatId = "gif:convert",
+                    label = "Animated GIF",
+                    ext = "gif",
+                    fileSizeApprox = 0L
+                )
+            )
+        }
+
         // Always provide Audio-only options for any media item (even on X / TikTok / Instagram where audio is muxed)
         val audioChoice = bestAudio
         if (audioChoice != null) {
@@ -531,7 +545,7 @@ class YtDlpEngine @Inject constructor(
     }
 
     private fun directSourceFor(infoFile: File, formatId: String): DirectSource? {
-        if (formatId.contains("+") || formatId.startsWith("audio:")) return null
+        if (formatId.contains("+") || formatId.startsWith("audio:") || formatId.startsWith("gif:")) return null
         val primaryId = formatId.substringBefore("/")
         if (primaryId.contains("+") || primaryId.startsWith("bv") || primaryId.startsWith("ba")) return null
         return try {
@@ -751,7 +765,8 @@ class YtDlpEngine @Inject constructor(
         }
 
         val isAudioExtract = fid == "audio:mp3" || fid == "audio:m4a"
-        val useAria2c = infoFile != null && !isAudioExtract && canUseAria2c(infoFile, fid)
+        val isGifConvert = fid == "gif:convert"
+        val useAria2c = infoFile != null && !isAudioExtract && !isGifConvert && canUseAria2c(infoFile, fid)
 
         ytdlRequest.apply {
             if (infoFile != null) {
@@ -797,6 +812,11 @@ class YtDlpEngine @Inject constructor(
                     addOption("--audio-format", "m4a")
                     addOption("--audio-quality", "0")
                 }
+                "gif:convert" -> {
+                    addOption("-f", "bv*[height<=480]/b[height<=480]/best")
+                    addOption("--recode-video", "gif")
+                    addOption("--postprocessor-args", "VideoConvertor:-vf fps=15,scale=480:-1:flags=lanczos -loop 0")
+                }
                 else -> {
                     val formatArg = if (fid.contains("/")) fid else "$fid/bv*+ba/b"
                     addOption("-f", formatArg)
@@ -810,7 +830,7 @@ class YtDlpEngine @Inject constructor(
         }
 
         // Smooth, strictly monotonic multi-stream progress tracking (handles yt-dlp, aria2c, HLS frags, and FFmpeg merge)
-        val expectsDualStream = !isAudioExtract && (fid.contains("+") || fid.contains("bv*+ba"))
+        val expectsDualStream = !isAudioExtract && !isGifConvert && (fid.contains("+") || fid.contains("bv*+ba"))
         var streamIndex = 0
         var lastRawPct = 0f
         var highestMappedPct = 0f
@@ -838,10 +858,11 @@ class YtDlpEngine @Inject constructor(
         ) { progress, etaInSeconds, line ->
             val text = line ?: ""
 
-            // Detect post-processing (FFmpeg audio merge / MP3 extraction / metadata)
+            // Detect post-processing (FFmpeg audio merge / MP3 extraction / GIF encode / metadata)
             if (text.contains("[Merger]", ignoreCase = true) ||
                 text.contains("[Fixup", ignoreCase = true) ||
                 text.contains("[ExtractAudio]", ignoreCase = true) ||
+                text.contains("[VideoConvertor]", ignoreCase = true) ||
                 text.contains("[Metadata]", ignoreCase = true)
             ) {
                 val mergePct = maxOf(highestMappedPct, 96.5f)

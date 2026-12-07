@@ -68,6 +68,7 @@ object BrowserState {
     val history = mutableStateListOf<BrowserHistoryEntry>()
     var longPressTarget by mutableStateOf<LongPressTarget?>(null)
     var blockedPopupHost by mutableStateOf<String?>(null)
+    var pendingUrl by mutableStateOf<String?>(null)
 
     // Fullscreen video state
     var customFullscreenView by mutableStateOf<View?>(null)
@@ -80,17 +81,44 @@ object BrowserState {
 private val SCAN_JS = """
 (function() {
   var out = [];
-  function add(kind, u) { if (u && u.indexOf('http') === 0) out.push(kind + '|' + u); }
+  function isGif(u) {
+    var l = (u || '').toLowerCase();
+    var p = l.split('?')[0];
+    return p.endsWith('.gif') || p.endsWith('.apng') || /[?&](format|fm|f)=gif(&|$)/.test(l);
+  }
+  function add(kind, u) {
+    if (!u || u.indexOf('http') !== 0) return;
+    if (kind === 'IMAGE' && isGif(u)) kind = 'GIF';
+    out.push(kind + '|' + u);
+  }
   document.querySelectorAll('video').forEach(function(v) {
-    add('VIDEO', v.currentSrc || v.src);
-    v.querySelectorAll('source').forEach(function(s) { add('VIDEO', s.src); });
+    add('VIDEO', v.currentSrc || v.src || v.getAttribute('data-src'));
+    v.querySelectorAll('source').forEach(function(s) { add('VIDEO', s.src || s.getAttribute('data-src')); });
   });
-  document.querySelectorAll('audio').forEach(function(a) { add('AUDIO', a.currentSrc || a.src); });
+  document.querySelectorAll('audio').forEach(function(a) {
+    add('AUDIO', a.currentSrc || a.src);
+    a.querySelectorAll('source').forEach(function(s) { add('AUDIO', s.src); });
+  });
+  document.querySelectorAll('picture source').forEach(function(s) {
+    var ss = s.srcset || s.getAttribute('data-srcset') || '';
+    if (ss) {
+      var last = ss.split(',').pop().trim().split(/\s+/)[0];
+      add('IMAGE', last);
+    }
+  });
   document.querySelectorAll('img').forEach(function(i) {
-    if ((i.naturalWidth || 0) >= 200 && (i.naturalHeight || 0) >= 200) { add('IMAGE', i.currentSrc || i.src); }
+    var u = i.currentSrc || i.src || i.getAttribute('data-src') || i.getAttribute('data-original');
+    if (!u) return;
+    if (isGif(u) || ((i.naturalWidth || 0) >= 120 && (i.naturalHeight || 0) >= 120)) {
+      add('IMAGE', u);
+    }
   });
-  var og = document.querySelector('meta[property="og:image"]');
-  if (og) { add('IMAGE', og.content); }
+  var ogImg = document.querySelector('meta[property="og:image"]');
+  if (ogImg) { add('IMAGE', ogImg.content); }
+  var ogVid = document.querySelector('meta[property="og:video"], meta[property="og:video:secure_url"], meta[name="twitter:player:stream"]');
+  if (ogVid && ogVid.content && /\.(mp4|webm|m4v|mov|m3u8)(\?|$)/i.test(ogVid.content)) {
+    add('VIDEO', ogVid.content);
+  }
   return out.join('\n');
 })();
 """
@@ -121,18 +149,34 @@ private fun isAdOrTracker(url: String): Boolean {
     }
 }
 
+private val mediaCdnImageHosts = listOf(
+    "media.tenor.com", "media1.tenor.com", "c.tenor.com",
+    "media.giphy.com", "i.giphy.com", "i.redd.it",
+    "pbs.twimg.com", "i.imgur.com", "i.pinimg.com",
+    "cdn.discordapp.com", "media.discordapp.net"
+)
+
 private fun classify(url: String): String? {
     val lower = url.substringBefore("#").lowercase()
     if (junkMarkers.any { lower.contains(it) }) return null
     val path = lower.substringBefore("?")
     return when {
         path.endsWith(".m3u8") || path.endsWith(".mpd") -> "STREAM"
+        path.endsWith(".gif") || path.endsWith(".apng") ||
+            Regex("""[?&](format|fm|f)=gif(&|$)""").containsMatchIn(lower) -> "GIF"
         path.endsWith(".mp4") || path.endsWith(".webm") || path.endsWith(".mkv") ||
             path.endsWith(".mov") || path.endsWith(".m4v") -> "VIDEO"
         path.endsWith(".mp3") || path.endsWith(".m4a") || path.endsWith(".aac") ||
-            path.endsWith(".ogg") || path.endsWith(".wav") || path.endsWith(".flac") -> "AUDIO"
+            path.endsWith(".ogg") || path.endsWith(".opus") || path.endsWith(".wav") || path.endsWith(".flac") -> "AUDIO"
+        path.endsWith(".webp") || path.endsWith(".avif") -> {
+            if (mediaCdnImageHosts.any { lower.contains(it) }) "IMAGE" else null
+        }
+        path.endsWith(".jpg") || path.endsWith(".jpeg") || path.endsWith(".png") -> {
+            if (mediaCdnImageHosts.any { lower.contains(it) }) "IMAGE" else null
+        }
         path.endsWith(".pdf") || path.endsWith(".zip") || path.endsWith(".apk") ||
-            path.endsWith(".rar") || path.endsWith(".7z") || path.endsWith(".epub") -> "FILE"
+            path.endsWith(".rar") || path.endsWith(".7z") || path.endsWith(".epub") ||
+            path.endsWith(".docx") || path.endsWith(".xlsx") || path.endsWith(".pptx") -> "FILE"
         else -> null
     }
 }

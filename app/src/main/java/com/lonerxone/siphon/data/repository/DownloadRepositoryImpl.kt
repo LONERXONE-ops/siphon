@@ -77,14 +77,26 @@ class DownloadRepositoryImpl @Inject constructor(
     }
 
     override suspend fun fetchMetadata(url: String): Result<MediaMetadata> {
-        // Fetching info is always allowed on any network, including mobile data (PRD 5.1)
-        val engine = engineRouter.selectEngine(url)
-        val primary = engine.fetchMetadata(url)
+        val cleanUrl = extractUrlOrRaw(url)
+        // Fast-path GIF / image / gallery sites (Tenor, Giphy, Imgur, Pinterest, .gifv) directly via PageMediaFinder (~0.3s)
+        if (pageMediaFinder.shouldPreferPageFinder(cleanUrl)) {
+            val fast = pageMediaFinder.find(cleanUrl)
+            if (fast.isSuccess) return fast
+        }
+
+        val engine = engineRouter.selectEngine(cleanUrl)
+        val primary = engine.fetchMetadata(cleanUrl)
         if (primary.isSuccess) return primary
 
-        // The engine could not read the link: look for images and videos on the page itself
-        val fallback = pageMediaFinder.find(url)
+        // The engine could not read the link: scan the page (X/Twitter mirrors, Reddit JSON, HTML/OG/GIFs)
+        val fallback = pageMediaFinder.find(cleanUrl)
         return if (fallback.isSuccess) fallback else primary
+    }
+
+    private fun extractUrlOrRaw(raw: String): String {
+        val trimmed = raw.trim()
+        val match = Regex("""https?://\S+""").find(trimmed)
+        return match?.value?.trimEnd(')', ']', '.', ',', '"', '\'') ?: trimmed
     }
 
     override suspend fun downloadNow(

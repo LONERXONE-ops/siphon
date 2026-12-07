@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
@@ -62,6 +63,7 @@ import com.lonerxone.siphon.ui.components.MediaThumbnail
 import com.lonerxone.siphon.ui.components.SiphonCard
 import com.lonerxone.siphon.ui.components.describeSaveLocation
 import com.lonerxone.siphon.ui.components.formatFileSize
+import com.lonerxone.siphon.ui.components.isGifMedia
 import com.lonerxone.siphon.ui.components.mediaKindOf
 import com.lonerxone.siphon.ui.components.openImages
 import com.lonerxone.siphon.ui.components.openMedia
@@ -181,12 +183,24 @@ fun LibraryScreen(
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { viewModel.onSearchQueryChanged(it) },
-                        placeholder = { Text("Search your downloads", color = TextMuted) },
+                        placeholder = { Text("Search title, site, or format (gif, mp3, mp4)", color = TextMuted) },
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp),
                         leadingIcon = {
                             Icon(Icons.Default.Search, contentDescription = null, tint = TextSecondary)
                         },
+                        trailingIcon = if (searchQuery.isNotBlank()) {
+                            {
+                                Icon(
+                                    Icons.Default.Close,
+                                    contentDescription = "Clear search",
+                                    tint = TextSecondary,
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .clickable { viewModel.onSearchQueryChanged("") }
+                                )
+                            }
+                        } else null,
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedContainerColor = DarkSurface,
                             unfocusedContainerColor = DarkSurface,
@@ -207,6 +221,7 @@ fun LibraryScreen(
                     ) {
                         FilterPill("All", selectedFilter == LibraryFilter.ALL) { viewModel.setFilter(LibraryFilter.ALL) }
                         FilterPill("Videos", selectedFilter == LibraryFilter.VIDEO) { viewModel.setFilter(LibraryFilter.VIDEO) }
+                        FilterPill("GIFs", selectedFilter == LibraryFilter.GIFS) { viewModel.setFilter(LibraryFilter.GIFS) }
                         FilterPill("Audio", selectedFilter == LibraryFilter.AUDIO) { viewModel.setFilter(LibraryFilter.AUDIO) }
                         FilterPill("Images", selectedFilter == LibraryFilter.IMAGES) { viewModel.setFilter(LibraryFilter.IMAGES) }
                         FilterPill("Files", selectedFilter == LibraryFilter.FILES) { viewModel.setFilter(LibraryFilter.FILES) }
@@ -439,7 +454,7 @@ private fun LibraryTile(
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     val sizeBytes = maxOf(item.totalBytes, item.bytesDownloaded)
-    val kind = mediaKindOf(item.formatLabel, item.title)
+    val kind = if (isGifMedia(item.formatLabel, item.title)) "GIF" else mediaKindOf(item.formatLabel, item.title)
     val meta = listOf(
         if (sizeBytes > 0L) formatFileSize(sizeBytes) else "",
         describeSaveLocation(item.finalUri)

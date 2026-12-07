@@ -154,7 +154,7 @@ fun LinkOmnibox(
     PillTextField(
         value = urlInput,
         onValueChange = onUrlChange,
-        placeholder = "Paste a link to download",
+        placeholder = "Paste a link or search media",
         modifier = Modifier.fillMaxWidth(),
         leading = {
             Icon(

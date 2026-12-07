@@ -184,7 +184,7 @@ fun AddLinkBottomSheet(
                                 Spacer(modifier = Modifier.height(12.dp))
                             }
                             val isSelectionMode = metadata.formats.isNotEmpty() && metadata.formats.all {
-                                it.formatId.startsWith("img:") || it.formatId.startsWith("vid:")
+                                it.formatId.startsWith("img:") || it.formatId.startsWith("vid:") || it.formatId.startsWith("aud:")
                             }
                             if (isSelectionMode) {
                                 SelectionContent(
@@ -829,7 +829,11 @@ private fun QualityRow(
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = if (format.isAudioOnly) "${format.ext.uppercase()} audio" else "${format.ext.uppercase()} with audio",
+                        text = when {
+                            format.formatId == "gif:convert" || format.ext.equals("gif", ignoreCase = true) -> "GIF animated"
+                            format.isAudioOnly -> "${format.ext.uppercase()} audio"
+                            else -> "${format.ext.uppercase()} with audio"
+                        },
                         fontSize = 11.sp,
                         color = TextMuted
                     )

@@ -20,6 +20,13 @@ fun formatFileSize(bytes: Long): String {
     }
 }
 
+/** True when the item is an animated GIF (by format label or filename). */
+fun isGifMedia(label: String?, name: String): Boolean {
+    val l = (label ?: "").lowercase()
+    val n = name.lowercase()
+    return l.contains("gif") || n.endsWith(".gif") || n.endsWith(".apng")
+}
+
 /** VIDEO, AUDIO, IMAGE or FILE, guessed from the format label and the file name. */
 fun mediaKindOf(label: String?, name: String): String {
     val l = (label ?: "").lowercase()

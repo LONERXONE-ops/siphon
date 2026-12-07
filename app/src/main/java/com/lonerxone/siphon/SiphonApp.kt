@@ -9,6 +9,7 @@ import android.net.ConnectivityManager
 import android.util.Log
 import coil.ImageLoader
 import coil.ImageLoaderFactory
+import coil.decode.ImageDecoderDecoder
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.lonerxone.siphon.data.db.dao.DownloadDao
@@ -168,6 +169,9 @@ class SiphonApp : Application(), ImageLoaderFactory {
 
         return ImageLoader.Builder(this)
             .okHttpClient(client)
+            .components {
+                add(ImageDecoderDecoder.Factory())
+            }
             .crossfade(180)
             .memoryCache { MemoryCache.Builder(this).maxSizePercent(0.25).build() }
             .diskCache {

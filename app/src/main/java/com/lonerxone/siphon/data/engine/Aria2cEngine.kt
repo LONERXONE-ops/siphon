@@ -33,9 +33,9 @@ class Aria2cEngine @Inject constructor(
     private val defaultUserAgent =
         "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
 
-    private val imageExts = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "avif", "heic", "svg")
-    private val videoExts = setOf("mp4", "m4v", "webm", "mkv", "mov", "avi")
-    private val audioExts = setOf("mp3", "m4a", "aac", "ogg", "opus", "wav", "flac")
+    private val imageExts = setOf("jpg", "jpeg", "png", "webp", "gif", "apng", "bmp", "avif", "heic", "heif", "jfif", "svg")
+    private val videoExts = setOf("mp4", "m4v", "webm", "mkv", "mov", "avi", "flv", "3gp", "wmv")
+    private val audioExts = setOf("mp3", "m4a", "aac", "ogg", "opus", "wav", "flac", "wma", "aiff")
 
     override suspend fun fetchMetadata(url: String): Result<MediaMetadata> = withContext(Dispatchers.IO) {
         val cached = metadataCache[url]
@@ -55,10 +55,12 @@ class Aria2cEngine @Inject constructor(
             val filename = withExtension(baseNameFor(url, disposition), contentType)
             val ext = filename.substringAfterLast('.', "bin").lowercase()
             val kind = kindOf(contentType, ext)
-            val label = when (kind) {
-                "IMAGE" -> "Image ($ext)"
-                "VIDEO" -> "Video ($ext)"
-                "AUDIO" -> "Audio ($ext)"
+            val isGif = ext == "gif" || contentType == "image/gif"
+            val label = when {
+                isGif -> "GIF (gif)"
+                kind == "IMAGE" -> "Image ($ext)"
+                kind == "VIDEO" -> "Video ($ext)"
+                kind == "AUDIO" -> "Audio ($ext)"
                 else -> "File ($ext)"
             }
 

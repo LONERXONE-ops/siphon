@@ -169,6 +169,7 @@ private fun extensionOf(url: String, kind: String): String {
     val ext = path.substringAfterLast('.', "")
     if (ext.length in 2..5 && ext.all { it.isLetterOrDigit() }) return ext
     return when (kind) {
+        "GIF" -> "gif"
         "VIDEO" -> "mp4"
         "AUDIO" -> "mp3"
         "IMAGE" -> "jpg"
@@ -187,6 +188,7 @@ private fun normalizeInput(input: String): String {
 }
 
 private fun kindLabel(kind: String): String = when (kind) {
+    "GIF" -> "GIF"
     "VIDEO" -> "Video"
     "AUDIO" -> "Audio"
     "STREAM" -> "Stream (HLS / DASH)"
@@ -306,7 +308,7 @@ fun BrowserScreen(
         val meta = MediaMetadata(
             url = media.url,
             title = tab.pageTitle.ifBlank { hostOf(media.url) }.take(80),
-            thumbnailUrl = if (media.kind == "IMAGE") media.url else null,
+            thumbnailUrl = if (media.kind == "IMAGE" || media.kind == "GIF") media.url else null,
             durationSeconds = 0L,
             site = hostOf(media.url),
             formats = listOf(format),
@@ -360,6 +362,14 @@ fun BrowserScreen(
         if (BrowserState.openFoundSheet) {
             showFound = true
             BrowserState.openFoundSheet = false
+        }
+    }
+
+    LaunchedEffect(BrowserState.pendingUrl, visible) {
+        val pending = BrowserState.pendingUrl
+        if (visible && !pending.isNullOrBlank()) {
+            BrowserState.pendingUrl = null
+            openUrl(pending)
         }
     }
 
@@ -852,6 +862,7 @@ fun BrowserScreen(
         val hasMultipleKinds = allFound.map { it.kind }.distinct().size > 1
         val filteredFound = when (foundFilter) {
             "VIDEO" -> allFound.filter { it.kind == "VIDEO" || it.kind == "STREAM" }
+            "GIF" -> allFound.filter { it.kind == "GIF" }
             "AUDIO" -> allFound.filter { it.kind == "AUDIO" }
             "IMAGE" -> allFound.filter { it.kind == "IMAGE" }
             else -> allFound
@@ -876,7 +887,7 @@ fun BrowserScreen(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        listOf("ALL" to "All", "VIDEO" to "Video", "AUDIO" to "Audio", "IMAGE" to "Images").forEach { (key, lbl) ->
+                        listOf("ALL" to "All", "VIDEO" to "Video", "GIF" to "GIFs", "AUDIO" to "Audio", "IMAGE" to "Images").forEach { (key, lbl) ->
                             val active = foundFilter == key
                             Box(
                                 modifier = Modifier
@@ -1509,7 +1520,7 @@ private fun FoundRow(
                 .background(DarkSurface),
             contentAlignment = Alignment.Center
         ) {
-            if (media.kind == "IMAGE") {
+            if (media.kind == "IMAGE" || media.kind == "GIF") {
                 AsyncImage(
                     model = media.url,
                     contentDescription = null,

@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lonerxone.siphon.data.db.entity.DownloadItem
 import com.lonerxone.siphon.data.repository.DownloadRepository
+import com.lonerxone.siphon.ui.components.isGifMedia
 import com.lonerxone.siphon.ui.components.mediaKindOf
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,6 +18,7 @@ import javax.inject.Inject
 enum class LibraryFilter {
     ALL,
     VIDEO,
+    GIFS,
     AUDIO,
     IMAGES,
     FILES
@@ -48,18 +50,24 @@ class LibraryViewModel @Inject constructor(
         _selectedFilter,
         _selectedSort
     ) { items, query, filter, sort ->
+        val tokens = query.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
         items
             .filter { item ->
-                if (query.isBlank()) true
-                else item.title.contains(query, ignoreCase = true) || item.site.contains(query, ignoreCase = true)
+                if (tokens.isEmpty()) true
+                else {
+                    val haystack = "${item.title} ${item.site} ${item.formatLabel.orEmpty()} ${item.url}"
+                    tokens.all { token -> haystack.contains(token, ignoreCase = true) }
+                }
             }
             .filter { item ->
                 val kind = mediaKindOf(item.formatLabel, item.title)
+                val gif = isGifMedia(item.formatLabel, item.title)
                 when (filter) {
                     LibraryFilter.ALL -> true
                     LibraryFilter.VIDEO -> kind == "VIDEO"
+                    LibraryFilter.GIFS -> gif
                     LibraryFilter.AUDIO -> kind == "AUDIO"
-                    LibraryFilter.IMAGES -> kind == "IMAGE"
+                    LibraryFilter.IMAGES -> kind == "IMAGE" && !gif
                     LibraryFilter.FILES -> kind == "FILE"
                 }
             }

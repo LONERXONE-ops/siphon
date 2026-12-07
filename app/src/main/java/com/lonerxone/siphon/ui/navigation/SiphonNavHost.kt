@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.lonerxone.siphon.ui.browser.BrowserScreen
+import com.lonerxone.siphon.ui.browser.BrowserState
 import com.lonerxone.siphon.ui.components.LinkOmnibox
 import com.lonerxone.siphon.ui.components.SiphonSecondaryButton
 import com.lonerxone.siphon.ui.components.pressable
@@ -200,7 +201,13 @@ fun SiphonNavHost(sharedUrl: String? = null) {
                                 )
                         ) {
                             when (screen) {
-                                Screen.Home -> HomeScreen(onOpenBrowser = { select(Screen.Browser.route) })
+                                Screen.Home -> HomeScreen(
+                                    onOpenBrowser = { select(Screen.Browser.route) },
+                                    onSearchInBrowser = { query ->
+                                        BrowserState.pendingUrl = query
+                                        select(Screen.Browser.route)
+                                    }
+                                )
                                 Screen.Waitlist -> WaitlistScreen()
                                 Screen.Browser -> BrowserScreen(
                                     visible = isActive,
@@ -219,9 +226,17 @@ fun SiphonNavHost(sharedUrl: String? = null) {
     if (showQuickAdd) {
         QuickAddSheet(
             onDismiss = { showQuickAdd = false },
-            onSubmit = { url ->
+            onSubmit = { raw ->
                 showQuickAdd = false
-                homeVm.fetchLinkInfo(url)
+                val trimmed = raw.trim()
+                val explicit = Regex("""https?://\S+""").find(trimmed)?.value
+                val isDomain = !trimmed.contains(" ") && trimmed.contains(".")
+                if (explicit != null || isDomain) {
+                    homeVm.fetchLinkInfo(explicit ?: "https://$trimmed")
+                } else {
+                    BrowserState.pendingUrl = trimmed
+                    select(Screen.Browser.route)
+                }
             },
             onParkLater = { url ->
                 showQuickAdd = false

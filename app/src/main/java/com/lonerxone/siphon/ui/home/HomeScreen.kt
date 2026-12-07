@@ -69,6 +69,7 @@ import com.lonerxone.siphon.ui.components.describeSaveLocation
 import com.lonerxone.siphon.ui.components.formatFileSize
 import com.lonerxone.siphon.ui.components.formatTimeLeft
 import com.lonerxone.siphon.ui.components.formatTransferSpeed
+import com.lonerxone.siphon.ui.components.isGifMedia
 import com.lonerxone.siphon.ui.components.mediaKindOf
 import com.lonerxone.siphon.ui.components.openMedia
 import com.lonerxone.siphon.ui.components.pressable
@@ -95,9 +96,20 @@ private fun greeting(): String {
     }
 }
 
+private fun extractLinkFromInput(raw: String): String? {
+    val trimmed = raw.trim()
+    val explicit = Regex("""https?://\S+""").find(trimmed)?.value?.trimEnd(')', ']', '.', ',', '"', '\'')
+    if (explicit != null) return explicit
+    if (!trimmed.contains(" ") && trimmed.contains(".") && !trimmed.startsWith(".") && !trimmed.endsWith(".")) {
+        return "https://$trimmed"
+    }
+    return null
+}
+
 @Composable
 fun HomeScreen(
     onOpenBrowser: () -> Unit = {},
+    onSearchInBrowser: (String) -> Unit = { onOpenBrowser() },
     viewModel: HomeViewModel = hiltViewModel()
 ) {
     val activeDownloads by viewModel.activeDownloads.collectAsState()
@@ -186,7 +198,15 @@ fun HomeScreen(
                         if (!text.isNullOrBlank()) urlInput = text
                     },
                     onInspect = {
-                        if (urlInput.isNotBlank()) viewModel.fetchLinkInfo(urlInput.trim())
+                        val trimmed = urlInput.trim()
+                        if (trimmed.isNotBlank()) {
+                            val link = extractLinkFromInput(trimmed)
+                            if (link != null) {
+                                viewModel.fetchLinkInfo(link)
+                            } else {
+                                onSearchInBrowser(trimmed)
+                            }
+                        }
                     }
                 )
 
@@ -750,7 +770,7 @@ fun RecentCompletedRow(
     onOpen: () -> Unit = {}
 ) {
     val sizeBytes = maxOf(item.totalBytes, item.bytesDownloaded)
-    val kind = mediaKindOf(item.formatLabel, item.title)
+    val kind = if (isGifMedia(item.formatLabel, item.title)) "GIF" else mediaKindOf(item.formatLabel, item.title)
     val meta = listOf(
         item.site,
         if (sizeBytes > 0L) formatFileSize(sizeBytes) else "",

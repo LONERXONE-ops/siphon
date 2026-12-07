@@ -221,7 +221,7 @@ class HomeViewModel @Inject constructor(
     }
 
     private fun isSelectionId(id: String?): Boolean {
-        return id != null && (id.startsWith("img:") || id.startsWith("vid:"))
+        return id != null && (id.startsWith("img:") || id.startsWith("vid:") || id.startsWith("aud:"))
     }
 
     private suspend fun queueSelected(
@@ -235,8 +235,18 @@ class HomeViewModel @Inject constructor(
         ids.forEachIndexed { index, id ->
             val url = id.substringAfter(":")
             val isImage = id.startsWith("img:")
-            val ext = extensionOf(url, if (isImage) "jpg" else "mp4")
-            val label = if (isImage) "Image ($ext)" else "Video ($ext)"
+            val isAudio = id.startsWith("aud:")
+            val ext = extensionOf(url, when {
+                isImage -> "jpg"
+                isAudio -> "mp3"
+                else -> "mp4"
+            })
+            val label = when {
+                ext == "gif" -> "GIF (gif)"
+                isImage -> "Image ($ext)"
+                isAudio -> "Audio ($ext)"
+                else -> "Video ($ext)"
+            }
 
             RequestHeaderRegistry.put(url, mapOf("Referer" to metadata.url), true)
 
@@ -246,7 +256,15 @@ class HomeViewModel @Inject constructor(
                 thumbnailUrl = if (isImage) url else metadata.thumbnailUrl,
                 durationSeconds = 0L,
                 site = metadata.site,
-                formats = listOf(MediaFormat(formatId = "direct", label = label, ext = ext, fileSizeApprox = 0L)),
+                formats = listOf(
+                    MediaFormat(
+                        formatId = "direct",
+                        label = label,
+                        ext = ext,
+                        fileSizeApprox = 0L,
+                        isAudioOnly = isAudio
+                    )
+                ),
                 isDirectFile = true
             )
 
@@ -271,9 +289,9 @@ class HomeViewModel @Inject constructor(
     private fun extensionOf(url: String, fallback: String): String {
         val path = url.substringBefore("?").lowercase()
         val ext = path.substringAfterLast('.', "")
-        val known = setOf("jpg", "jpeg", "png", "webp", "gif", "avif", "mp4", "webm", "m4v", "mov")
+        val known = setOf("jpg", "jpeg", "png", "webp", "gif", "apng", "avif", "mp4", "webm", "m4v", "mov", "mp3", "m4a", "ogg", "wav", "flac")
         if (ext in known) return ext
-        val format = Regex("""format=([a-z0-9]+)""").find(url.lowercase())?.groupValues?.get(1)
+        val format = Regex("""(?:format|fm|f)=([a-z0-9]+)""").find(url.lowercase())?.groupValues?.get(1)
         return if (format != null && format in known) format else fallback
     }
 
