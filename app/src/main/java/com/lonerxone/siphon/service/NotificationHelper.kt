@@ -126,6 +126,10 @@ class NotificationHelper @Inject constructor(
             .filter { it.isNotEmpty() }
             .joinToString(" · ")
 
+        val extras = android.os.Bundle().apply {
+            putString("siphon_download_id", item.id)
+        }
+
         return NotificationCompat.Builder(context, CHANNEL_DOWNLOADS)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle(item.title)
@@ -135,6 +139,7 @@ class NotificationHelper @Inject constructor(
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setGroup(GROUP_DOWNLOADS)
+            .addExtras(extras)
             .addAction(
                 android.R.drawable.ic_media_pause,
                 context.getString(R.string.action_pause),

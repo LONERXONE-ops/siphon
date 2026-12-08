@@ -51,6 +51,19 @@ class DownloadService : Service() {
         const val ACTION_RESUME = "com.lonerxone.siphon.action.RESUME"
         const val ACTION_CANCEL = "com.lonerxone.siphon.action.CANCEL"
         const val EXTRA_DOWNLOAD_ID = "extra_download_id"
+        const val ACTION_HALO_SYNC = "com.lonerxone.halo.SIPHON_SYNC"
+        const val HALO_PACKAGE = "com.lonerxone.halo"
+    }
+
+    private fun pingHaloSync() {
+        try {
+            sendBroadcast(
+                Intent(ACTION_HALO_SYNC).apply {
+                    setPackage(HALO_PACKAGE)
+                }
+            )
+        } catch (_: Exception) {
+        }
     }
 
     override fun onCreate() {
@@ -103,6 +116,7 @@ class DownloadService : Service() {
                 speedFormatted = "Starting",
                 etaFormatted = ""
             )
+            pingHaloSync()
             acquireWakeLock()
 
             downloadDao.updateStatus(downloadId, DownloadStatus.DOWNLOADING, pausedByUser = false)
@@ -125,6 +139,7 @@ class DownloadService : Service() {
             var knownTotalBytes = item.totalBytes
             var highestPct = item.progress.coerceIn(0f, 96f)
             var lastNotificationAt = 0L
+            var lastHaloSyncAt = 0L
             var lastWrittenPct = -1f
             var lastWrittenDone = -1L
             var lastWrittenSpeed = -1L
@@ -157,7 +172,12 @@ class DownloadService : Service() {
                         )
                     }
                     val now = System.currentTimeMillis()
-                    if (now - lastNotificationAt >= 450L || safePct >= 96f) {
+                    if (now - lastHaloSyncAt >= 320L || safePct >= 96f) {
+                        lastHaloSyncAt = now
+                        pingHaloSync()
+                    }
+                    // Keep notification updates <= ~1/sec so Samsung/Android never rate-limits them
+                    if (now - lastNotificationAt >= 900L || safePct >= 96f) {
                         lastNotificationAt = now
                         notificationHelper.updateProgressNotification(
                             item = item.copy(progress = safePct),
@@ -265,6 +285,7 @@ class DownloadService : Service() {
                             )
                             downloadDao.update(completedItem)
                             File(storageManager.getStagingDirectory(), downloadId).deleteRecursively()
+                            pingHaloSync()
                             notificationHelper.updateProgressNotification(
                                 item = completedItem.copy(progress = 100f),
                                 speedFormatted = "Saving",
@@ -328,6 +349,7 @@ class DownloadService : Service() {
             activeJobs[downloadId]?.cancel()
             activeJobs.remove(downloadId)
             notificationHelper.cancelProgressNotification(downloadId)
+            pingHaloSync()
             checkAllJobsFinished()
         }
     }
@@ -341,6 +363,7 @@ class DownloadService : Service() {
             notificationHelper.cancelProgressNotification(downloadId)
             downloadDao.deleteById(downloadId)
             File(storageManager.getStagingDirectory(), downloadId).deleteRecursively()
+            pingHaloSync()
             checkAllJobsFinished()
         }
     }

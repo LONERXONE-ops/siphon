@@ -62,25 +62,64 @@ class SiphonBridgeProvider : ContentProvider() {
 
             METHOD_ACTIVE_DOWNLOADS -> runBlocking {
                 val active = dao.getActiveDownloads().first()
+                val recentDoneCutoff = System.currentTimeMillis() - 5_000L
+                val recentDone = dao.getRecentCompleted(5).first()
+                    .filter { (it.completedAt ?: 0L) >= recentDoneCutoff }
                 val arr = JSONArray()
-                active.forEach { d ->
+                fun putItem(d: com.lonerxone.siphon.data.db.entity.DownloadItem, isDone: Boolean) {
+                    val spd = formatSpeed(d.speedBps)
+                    val eta = formatEta(d.etaSeconds)
+                    val detail = when {
+                        isDone -> "Saved"
+                        d.status == com.lonerxone.siphon.data.db.entity.DownloadStatus.MOVING -> "Saving file"
+                        else -> listOf(spd, eta).filter { it.isNotEmpty() }.joinToString(" · ")
+                            .ifEmpty { if (d.bytesDownloaded > 0L) formatSize(d.bytesDownloaded) else "Starting" }
+                    }
                     arr.put(
                         JSONObject().apply {
                             put("id", d.id)
                             put("title", d.title)
                             put("site", d.site)
-                            put("progress", d.progress.toDouble())
+                            put("progress", if (isDone) 100.0 else d.progress.toDouble())
+                            put("bytesDownloaded", d.bytesDownloaded)
+                            put("totalBytes", d.totalBytes)
                             put("speedBps", d.speedBps)
                             put("etaSeconds", d.etaSeconds)
                             put("status", d.status.name)
                             put("formatLabel", d.formatLabel.orEmpty())
+                            put("detail", detail)
+                            put("done", isDone)
                         }
                     )
                 }
+                active.forEach { putItem(it, false) }
+                recentDone.forEach { putItem(it, true) }
                 Bundle().apply {
                     putBoolean(KEY_OK, true)
                     putInt(KEY_ACTIVE_COUNT, active.size)
                     putString(KEY_ACTIVE_JSON, arr.toString())
+                }
+            }
+
+            METHOD_CONTROL_DOWNLOAD -> {
+                val id = arg?.trim().orEmpty()
+                val action = extras?.getString("action")?.lowercase().orEmpty()
+                if (id.isBlank()) return errorBundle("Missing download id")
+                val svcAction = when (action) {
+                    "pause" -> com.lonerxone.siphon.service.DownloadService.ACTION_PAUSE
+                    "resume" -> com.lonerxone.siphon.service.DownloadService.ACTION_RESUME
+                    "cancel" -> com.lonerxone.siphon.service.DownloadService.ACTION_CANCEL
+                    else -> return errorBundle("Unknown control action: $action")
+                }
+                try {
+                    val intent = android.content.Intent(ctx, com.lonerxone.siphon.service.DownloadService::class.java).apply {
+                        this.action = svcAction
+                        putExtra(com.lonerxone.siphon.service.DownloadService.EXTRA_DOWNLOAD_ID, id)
+                    }
+                    ctx.startService(intent)
+                    Bundle().apply { putBoolean(KEY_OK, true) }
+                } catch (e: Exception) {
+                    errorBundle(e.message ?: "Could not control download")
                 }
             }
 
@@ -231,6 +270,29 @@ class SiphonBridgeProvider : ContentProvider() {
         putString(KEY_ERROR, message)
     }
 
+    private fun formatSpeed(bps: Long): String {
+        if (bps <= 0L) return ""
+        val kb = bps / 1024.0
+        val mb = kb / 1024.0
+        return if (mb >= 1.0) String.format(java.util.Locale.US, "%.1f MB/s", mb)
+        else String.format(java.util.Locale.US, "%.0f KB/s", kb)
+    }
+
+    private fun formatEta(seconds: Long): String {
+        if (seconds <= 0L) return ""
+        val m = seconds / 60L
+        val s = seconds % 60L
+        return if (m > 0L) String.format(java.util.Locale.US, "%dm %02ds left", m, s)
+        else String.format(java.util.Locale.US, "%ds left", s)
+    }
+
+    private fun formatSize(bytes: Long): String {
+        if (bytes <= 0L) return ""
+        val mb = bytes / (1024.0 * 1024.0)
+        return if (mb >= 1.0) String.format(java.util.Locale.US, "%.1f MB", mb)
+        else String.format(java.util.Locale.US, "%.0f KB", bytes / 1024.0)
+    }
+
     override fun query(
         uri: Uri,
         projection: Array<out String>?,
@@ -250,6 +312,7 @@ class SiphonBridgeProvider : ContentProvider() {
         const val METHOD_INSPECT = "inspect"
         const val METHOD_ENQUEUE = "enqueue"
         const val METHOD_ACTIVE_DOWNLOADS = "active_downloads"
+        const val METHOD_CONTROL_DOWNLOAD = "control_download"
         const val KEY_ACTIVE_COUNT = "activeCount"
         const val KEY_ACTIVE_JSON = "activeJson"
 
