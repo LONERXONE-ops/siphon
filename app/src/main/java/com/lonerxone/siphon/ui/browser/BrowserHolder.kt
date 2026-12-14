@@ -22,11 +22,20 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.lonerxone.siphon.data.engine.MediaDetector
+import com.lonerxone.siphon.data.engine.model.MediaKind
 import org.json.JSONTokener
 import java.io.ByteArrayInputStream
 import java.util.UUID
 
-data class SniffedMedia(val url: String, val kind: String, val referer: String)
+data class SniffedMedia(
+    val url: String,
+    val kind: String,
+    val referer: String,
+    val isMp4Gif: Boolean = false,
+    val isPoster: Boolean = false,
+    val thumbnailUrl: String? = null
+)
 
 data class LongPressTarget(
     val url: String,
@@ -48,11 +57,57 @@ class BrowserTab(
     var lastPageUrl: String = ""
     val found = mutableStateListOf<SniffedMedia>()
 
-    fun addFound(url: String, kind: String, referer: String) {
+    fun addFound(
+        url: String,
+        kind: String,
+        referer: String,
+        isMp4Gif: Boolean = false,
+        isPoster: Boolean = false
+    ) {
         if (found.size >= 80) return
         val key = url.substringBefore("?")
         if (found.any { it.url.substringBefore("?") == key }) return
-        found.add(SniffedMedia(url, kind, referer))
+
+        val posterFlag = isPoster || MediaDetector.isXPosterUrl(url)
+        val mp4GifFlag = isMp4Gif || MediaDetector.isXVideoGifUrl(url)
+        val normalizedKind = when {
+            mp4GifFlag -> "GIF"
+            posterFlag -> "IMAGE"
+            else -> kind
+        }
+
+        // Never offer a poster frame when a real GIF/video variant is already detected.
+        if (posterFlag) {
+            val existingGifIdx = found.indexOfFirst { it.isMp4Gif || it.kind == "GIF" || it.kind == "VIDEO" }
+            if (existingGifIdx >= 0) {
+                val existing = found[existingGifIdx]
+                if (existing.thumbnailUrl.isNullOrBlank()) {
+                    found[existingGifIdx] = existing.copy(thumbnailUrl = url)
+                }
+                return
+            }
+        }
+
+        // When a real GIF/video arrives, remove any previously captured poster frames and keep one as thumbnail.
+        var thumb: String? = null
+        if (mp4GifFlag || normalizedKind == "GIF" || normalizedKind == "VIDEO") {
+            val posters = found.filter { it.isPoster }
+            if (posters.isNotEmpty()) {
+                thumb = posters.first().url
+                found.removeAll(posters)
+            }
+        }
+
+        found.add(
+            SniffedMedia(
+                url = url,
+                kind = normalizedKind,
+                referer = referer,
+                isMp4Gif = mp4GifFlag,
+                isPoster = posterFlag,
+                thumbnailUrl = thumb
+            )
+        )
     }
 }
 
@@ -84,11 +139,16 @@ private val SCAN_JS = """
   function isGif(u) {
     var l = (u || '').toLowerCase();
     var p = l.split('?')[0];
-    return p.endsWith('.gif') || p.endsWith('.apng') || /[?&](format|fm|f)=gif(&|$)/.test(l);
+    return p.endsWith('.gif') || p.endsWith('.apng') || /[?&](format|fm|f)=gif(&|$)/.test(l) || l.indexOf('tweet_video/') !== -1;
+  }
+  function isPoster(u) {
+    var l = (u || '').toLowerCase();
+    return l.indexOf('tweet_video_thumb') !== -1 || l.indexOf('ext_tw_video_thumb') !== -1 || l.indexOf('amplify_video_thumb') !== -1;
   }
   function add(kind, u) {
     if (!u || u.indexOf('http') !== 0) return;
-    if (kind === 'IMAGE' && isGif(u)) kind = 'GIF';
+    if (isPoster(u)) { out.push('POSTER|' + u); return; }
+    if (isGif(u)) kind = 'GIF';
     out.push(kind + '|' + u);
   }
   document.querySelectorAll('video').forEach(function(v) {
@@ -149,36 +209,28 @@ private fun isAdOrTracker(url: String): Boolean {
     }
 }
 
-private val mediaCdnImageHosts = listOf(
-    "media.tenor.com", "media1.tenor.com", "c.tenor.com",
-    "media.giphy.com", "i.giphy.com", "i.redd.it",
-    "pbs.twimg.com", "i.imgur.com", "i.pinimg.com",
-    "cdn.discordapp.com", "media.discordapp.net"
-)
-
-private fun classify(url: String): String? {
+private fun classifyWithSharedDetector(url: String, referer: String): SniffedMedia? {
     val lower = url.substringBefore("#").lowercase()
     if (junkMarkers.any { lower.contains(it) }) return null
     val path = lower.substringBefore("?")
-    return when {
-        path.endsWith(".m3u8") || path.endsWith(".mpd") -> "STREAM"
-        path.endsWith(".gif") || path.endsWith(".apng") ||
-            Regex("""[?&](format|fm|f)=gif(&|$)""").containsMatchIn(lower) -> "GIF"
-        path.endsWith(".mp4") || path.endsWith(".webm") || path.endsWith(".mkv") ||
-            path.endsWith(".mov") || path.endsWith(".m4v") -> "VIDEO"
-        path.endsWith(".mp3") || path.endsWith(".m4a") || path.endsWith(".aac") ||
-            path.endsWith(".ogg") || path.endsWith(".opus") || path.endsWith(".wav") || path.endsWith(".flac") -> "AUDIO"
-        path.endsWith(".webp") || path.endsWith(".avif") -> {
-            if (mediaCdnImageHosts.any { lower.contains(it) }) "IMAGE" else null
-        }
-        path.endsWith(".jpg") || path.endsWith(".jpeg") || path.endsWith(".png") -> {
-            if (mediaCdnImageHosts.any { lower.contains(it) }) "IMAGE" else null
-        }
-        path.endsWith(".pdf") || path.endsWith(".zip") || path.endsWith(".apk") ||
-            path.endsWith(".rar") || path.endsWith(".7z") || path.endsWith(".epub") ||
-            path.endsWith(".docx") || path.endsWith(".xlsx") || path.endsWith(".pptx") -> "FILE"
-        else -> null
+    if (path.endsWith(".m3u8") || path.endsWith(".mpd")) {
+        return SniffedMedia(url = url, kind = "STREAM", referer = referer)
     }
+    val detected = MediaDetector.classifyUrl(url = url, referer = referer) ?: return null
+    val kindStr = when (detected.kind) {
+        MediaKind.GIF -> "GIF"
+        MediaKind.VIDEO -> "VIDEO"
+        MediaKind.IMAGE -> "IMAGE"
+        MediaKind.AUDIO -> "AUDIO"
+        MediaKind.FILE -> "FILE"
+    }
+    return SniffedMedia(
+        url = detected.url,
+        kind = kindStr,
+        referer = referer,
+        isMp4Gif = detected.isMp4Gif,
+        isPoster = detected.isPoster
+    )
 }
 
 private fun errorHtml(url: String, reason: String): String {
@@ -343,7 +395,19 @@ object BrowserHolder {
             val referer = view.url ?: ""
             text.split("\n").forEach { line ->
                 val idx = line.indexOf('|')
-                if (idx > 0) tab.addFound(line.substring(idx + 1), line.substring(0, idx), referer)
+                if (idx > 0) {
+                    val rawKind = line.substring(0, idx)
+                    val foundUrl = line.substring(idx + 1)
+                    val detected = MediaDetector.classifyUrl(foundUrl, referer = referer)
+                    val isPoster = rawKind == "POSTER" || detected?.isPoster == true
+                    val isMp4Gif = detected?.isMp4Gif == true
+                    val finalKind = when {
+                        isMp4Gif || detected?.kind == MediaKind.GIF -> "GIF"
+                        isPoster -> "IMAGE"
+                        else -> rawKind
+                    }
+                    tab.addFound(foundUrl, finalKind, referer, isMp4Gif = isMp4Gif, isPoster = isPoster)
+                }
             }
         }
     }
@@ -453,10 +517,18 @@ object BrowserHolder {
                     return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
                 }
                 if (view != null) {
-                    val kind = classify(url)
-                    if (kind != null) {
-                        val referer = request.requestHeaders["Referer"] ?: tab.currentUrl
-                        view.post { tab.addFound(url, kind, referer) }
+                    val referer = request.requestHeaders["Referer"] ?: tab.currentUrl
+                    val classified = classifyWithSharedDetector(url, referer)
+                    if (classified != null) {
+                        view.post {
+                            tab.addFound(
+                                url = classified.url,
+                                kind = classified.kind,
+                                referer = classified.referer,
+                                isMp4Gif = classified.isMp4Gif,
+                                isPoster = classified.isPoster
+                            )
+                        }
                     }
                 }
                 return null

@@ -108,9 +108,12 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import coil.compose.AsyncImage
 import com.lonerxone.siphon.data.db.entity.WaitlistRule
+import com.lonerxone.siphon.data.engine.MediaDetector
 import com.lonerxone.siphon.data.engine.RequestHeaderRegistry
 import com.lonerxone.siphon.data.engine.model.MediaFormat
+import com.lonerxone.siphon.data.engine.model.MediaKind
 import com.lonerxone.siphon.data.engine.model.MediaMetadata
+import com.lonerxone.siphon.ui.components.AnimatedGifPreview
 import com.lonerxone.siphon.ui.components.BrandMark
 import com.lonerxone.siphon.ui.components.CircleActionButton
 import com.lonerxone.siphon.ui.components.PillTextField
@@ -287,7 +290,7 @@ fun BrowserScreen(
         tab.webView.loadUrl(target)
     }
 
-    fun buildMediaMetadata(media: SniffedMedia): Pair<MediaMetadata, MediaFormat> {
+    fun buildMediaMetadata(media: SniffedMedia, convertMp4ToGif: Boolean = false): Pair<MediaMetadata, MediaFormat> {
         val headers = HashMap<String, String>()
         headers["Referer"] = media.referer.ifBlank { BrowserHolder.liveUrl() }
         if (BrowserState.userAgent.isNotBlank()) headers["User-Agent"] = BrowserState.userAgent
@@ -297,28 +300,57 @@ fun BrowserScreen(
         val direct = media.kind != "STREAM"
         RequestHeaderRegistry.put(media.url, headers, direct)
 
-        val ext = extensionOf(media.url, media.kind)
+        val shouldConvertGif = media.isMp4Gif && convertMp4ToGif
+        val ext = when {
+            shouldConvertGif -> "gif"
+            media.isMp4Gif -> "mp4"
+            else -> extensionOf(media.url, media.kind)
+        }
+        val mediaKind = when (media.kind) {
+            "GIF" -> MediaKind.GIF
+            "IMAGE" -> MediaKind.IMAGE
+            "AUDIO" -> MediaKind.AUDIO
+            "FILE" -> MediaKind.FILE
+            else -> MediaKind.VIDEO
+        }
+        val formatId = when {
+            shouldConvertGif -> "gif:convert"
+            direct -> "direct"
+            else -> "bv*+ba/b"
+        }
+        val label = when {
+            shouldConvertGif -> "GIF (.gif)"
+            media.isMp4Gif -> "GIF (MP4)"
+            else -> kindLabel(media.kind) + " ($ext)"
+        }
+        val hasAudio = mediaKind != MediaKind.GIF && mediaKind != MediaKind.IMAGE
         val format = MediaFormat(
-            formatId = if (direct) "direct" else "bv*+ba/b",
-            label = kindLabel(media.kind) + " ($ext)",
+            formatId = formatId,
+            label = label,
             ext = ext,
             fileSizeApprox = 0L,
-            isAudioOnly = media.kind == "AUDIO"
+            isAudioOnly = media.kind == "AUDIO",
+            kind = mediaKind,
+            previewUrl = media.url,
+            sourceUrl = media.url,
+            isMp4Gif = media.isMp4Gif,
+            hasAudio = hasAudio
         )
         val meta = MediaMetadata(
             url = media.url,
             title = tab.pageTitle.ifBlank { hostOf(media.url) }.take(80),
-            thumbnailUrl = if (media.kind == "IMAGE" || media.kind == "GIF") media.url else null,
+            thumbnailUrl = media.thumbnailUrl ?: if (media.kind == "IMAGE" || (media.kind == "GIF" && !media.isMp4Gif)) media.url else null,
             durationSeconds = 0L,
             site = hostOf(media.url),
             formats = listOf(format),
-            isDirectFile = direct
+            isDirectFile = direct,
+            hasAudio = hasAudio
         )
         return meta to format
     }
 
-    fun startDownload(media: SniffedMedia, parkToWaitlist: Boolean) {
-        val (meta, format) = buildMediaMetadata(media)
+    fun startDownload(media: SniffedMedia, parkToWaitlist: Boolean, convertMp4ToGif: Boolean = false) {
+        val (meta, format) = buildMediaMetadata(media, convertMp4ToGif = convertMp4ToGif)
         if (parkToWaitlist) {
             viewModel.downloadLater(meta, format.formatId, format.label, selectedRuleId)
             toast = "Parked to waitlist"
@@ -937,12 +969,12 @@ fun BrowserScreen(
                         items(filteredFound, key = { it.url }) { media ->
                             FoundRow(
                                 media = media,
-                                onDownloadNow = {
-                                    startDownload(media, parkToWaitlist = false)
+                                onDownloadNow = { convertToGif ->
+                                    startDownload(media, parkToWaitlist = false, convertMp4ToGif = convertToGif)
                                     showFound = false
                                 },
-                                onParkLater = {
-                                    startDownload(media, parkToWaitlist = true)
+                                onParkLater = { convertToGif ->
+                                    startDownload(media, parkToWaitlist = true, convertMp4ToGif = convertToGif)
                                     showFound = false
                                 }
                             )
@@ -994,7 +1026,22 @@ fun BrowserScreen(
                     onClick = {
                         BrowserState.longPressTarget = null
                         if (longPress.isImage) {
-                            startDownload(SniffedMedia(longPress.url, "IMAGE", tab.currentUrl), parkToWaitlist = false)
+                            val detected = MediaDetector.classifyUrl(longPress.url, referer = tab.currentUrl)
+                            val kindStr = when (detected?.kind) {
+                                MediaKind.GIF -> "GIF"
+                                MediaKind.VIDEO -> "VIDEO"
+                                MediaKind.AUDIO -> "AUDIO"
+                                else -> "IMAGE"
+                            }
+                            startDownload(
+                                SniffedMedia(
+                                    url = longPress.url,
+                                    kind = kindStr,
+                                    referer = tab.currentUrl,
+                                    isMp4Gif = detected?.isMp4Gif == true
+                                ),
+                                parkToWaitlist = false
+                            )
                         } else {
                             viewModel.fetchLinkInfo(longPress.url)
                         }
@@ -1007,7 +1054,22 @@ fun BrowserScreen(
                     onClick = {
                         BrowserState.longPressTarget = null
                         if (longPress.isImage) {
-                            startDownload(SniffedMedia(longPress.url, "IMAGE", tab.currentUrl), parkToWaitlist = true)
+                            val detected = MediaDetector.classifyUrl(longPress.url, referer = tab.currentUrl)
+                            val kindStr = when (detected?.kind) {
+                                MediaKind.GIF -> "GIF"
+                                MediaKind.VIDEO -> "VIDEO"
+                                MediaKind.AUDIO -> "AUDIO"
+                                else -> "IMAGE"
+                            }
+                            startDownload(
+                                SniffedMedia(
+                                    url = longPress.url,
+                                    kind = kindStr,
+                                    referer = tab.currentUrl,
+                                    isMp4Gif = detected?.isMp4Gif == true
+                                ),
+                                parkToWaitlist = true
+                            )
                         } else {
                             viewModel.quickParkUrl(longPress.url, selectedRuleId)
                             toast = "Parked to waitlist"
@@ -1498,85 +1560,137 @@ private fun FlatLinkRow(
 @Composable
 private fun FoundRow(
     media: SniffedMedia,
-    onDownloadNow: () -> Unit,
-    onParkLater: () -> Unit
+    onDownloadNow: (convertMp4ToGif: Boolean) -> Unit,
+    onParkLater: (convertMp4ToGif: Boolean) -> Unit
 ) {
     val sizeText by produceState<String?>(initialValue = null, media.url) {
         value = probeSize(media)
     }
+    var saveAsRealGif by remember(media.url) { mutableStateOf(false) }
 
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
             .background(DarkElevated)
-            .padding(10.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(10.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .size(52.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(DarkSurface),
-            contentAlignment = Alignment.Center
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            if (media.kind == "IMAGE" || media.kind == "GIF") {
-                AsyncImage(
-                    model = media.url,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                Icon(
-                    imageVector = if (media.kind == "AUDIO") Icons.Default.MusicNote else Icons.Default.PlayArrow,
-                    contentDescription = null,
-                    tint = TextSecondary,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.width(10.dp))
-
-        Column(modifier = Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = kindLabel(media.kind),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = TextPrimary
-                )
-                val size = sizeText
-                if (size != null) {
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(text = size, fontSize = 11.sp, color = TextSecondary)
+            Box(
+                modifier = Modifier
+                    .size(52.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(DarkSurface),
+                contentAlignment = Alignment.Center
+            ) {
+                if (media.kind == "GIF") {
+                    AnimatedGifPreview(
+                        url = media.url,
+                        posterUrl = media.thumbnailUrl,
+                        isVideoBacked = media.isMp4Gif,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else if (media.kind == "IMAGE") {
+                    AsyncImage(
+                        model = media.url,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Icon(
+                        imageVector = if (media.kind == "AUDIO") Icons.Default.MusicNote else Icons.Default.PlayArrow,
+                        contentDescription = null,
+                        tint = TextSecondary,
+                        modifier = Modifier.size(24.dp)
+                    )
                 }
             }
-            Text(
-                text = hostOf(media.url) + "  " + media.url.substringAfterLast('/').substringBefore('?'),
-                fontSize = 11.sp,
-                color = TextMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+
+            Spacer(modifier = Modifier.width(10.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = kindLabel(media.kind),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TextPrimary
+                    )
+                    val size = sizeText
+                    if (size != null) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(text = size, fontSize = 11.sp, color = TextSecondary)
+                    }
+                }
+                Text(
+                    text = hostOf(media.url) + "  " + media.url.substringAfterLast('/').substringBefore('?'),
+                    fontSize = 11.sp,
+                    color = TextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Spacer(modifier = Modifier.width(6.dp))
+
+            CircleActionButton(
+                icon = Icons.Default.Schedule,
+                description = "Park to waitlist",
+                size = 36.dp,
+                onClick = { onParkLater(saveAsRealGif) }
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            CircleActionButton(
+                icon = Icons.Default.Download,
+                description = "Download now",
+                filled = true,
+                size = 36.dp,
+                onClick = { onDownloadNow(saveAsRealGif) }
             )
         }
 
-        Spacer(modifier = Modifier.width(6.dp))
-
-        CircleActionButton(
-            icon = Icons.Default.Schedule,
-            description = "Park to waitlist",
-            size = 36.dp,
-            onClick = onParkLater
-        )
-        Spacer(modifier = Modifier.width(6.dp))
-        CircleActionButton(
-            icon = Icons.Default.Download,
-            description = "Download now",
-            filled = true,
-            size = 36.dp,
-            onClick = onDownloadNow
-        )
+        if (media.isMp4Gif) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (!saveAsRealGif) PrimaryGradientStart.copy(alpha = 0.2f) else DarkSurface)
+                        .border(1.dp, if (!saveAsRealGif) PrimaryGradientStart else DarkBorder, RoundedCornerShape(8.dp))
+                        .clickable { saveAsRealGif = false }
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = "Save as MP4",
+                        fontSize = 11.sp,
+                        fontWeight = if (!saveAsRealGif) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (!saveAsRealGif) TextPrimary else TextSecondary
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (saveAsRealGif) PrimaryGradientStart.copy(alpha = 0.2f) else DarkSurface)
+                        .border(1.dp, if (saveAsRealGif) PrimaryGradientStart else DarkBorder, RoundedCornerShape(8.dp))
+                        .clickable { saveAsRealGif = true }
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = "Save as GIF (.gif)",
+                        fontSize = 11.sp,
+                        fontWeight = if (saveAsRealGif) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (saveAsRealGif) TextPrimary else TextSecondary
+                    )
+                }
+            }
+        }
     }
 }
