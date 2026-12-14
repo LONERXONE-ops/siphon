@@ -72,10 +72,14 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.lonerxone.siphon.data.db.entity.WaitlistRule
+import com.lonerxone.siphon.data.engine.MediaDetector
 import com.lonerxone.siphon.data.engine.model.MediaFormat
+import com.lonerxone.siphon.data.engine.model.MediaKind
 import com.lonerxone.siphon.data.engine.model.MediaMetadata
+import com.lonerxone.siphon.ui.components.AnimatedGifPreview
 import com.lonerxone.siphon.ui.components.SiphonPrimaryButton
 import com.lonerxone.siphon.ui.components.SiphonSecondaryButton
+import com.lonerxone.siphon.ui.components.formatFileSize
 import com.lonerxone.siphon.ui.home.AddSheetUiState
 import com.lonerxone.siphon.ui.theme.AccentWarning
 import com.lonerxone.siphon.ui.theme.DarkBorder
@@ -184,7 +188,11 @@ fun AddLinkBottomSheet(
                                 Spacer(modifier = Modifier.height(12.dp))
                             }
                             val isSelectionMode = metadata.formats.isNotEmpty() && metadata.formats.all {
-                                it.formatId.startsWith("img:") || it.formatId.startsWith("vid:") || it.formatId.startsWith("aud:")
+                                it.formatId.startsWith("img:") ||
+                                    it.formatId.startsWith("vid:") ||
+                                    it.formatId.startsWith("aud:") ||
+                                    it.formatId.startsWith("gif:") ||
+                                    it.formatId.startsWith("gifmp4:")
                             }
                             if (isSelectionMode) {
                                 SelectionContent(
@@ -374,6 +382,20 @@ private fun SelectionContent(
         mutableStateListOf<String>().apply { allIds.firstOrNull()?.let { add(it) } }
     }
     var chosenRuleId by remember(metadata.url, defaultRuleId) { mutableStateOf(defaultRuleId) }
+    var saveMp4GifsAsRealGif by remember(metadata.url) { mutableStateOf(false) }
+
+    val selectedFormats = metadata.formats.filter { selected.contains(it.formatId) }
+    val selectedMp4Gifs = selectedFormats.filter { it.isMp4Gif }
+    val estimatedGifTotal = selectedMp4Gifs.sumOf { it.estimatedGifBytes }
+    val hasLargeGif = saveMp4GifsAsRealGif && estimatedGifTotal >= MediaDetector.GIF_WARN_BYTES
+
+    fun resolvedSelectionIds(): List<String> = selected.map { id ->
+        if (saveMp4GifsAsRealGif && id.startsWith("gifmp4:")) {
+            "gifmp4_convert:" + id.removePrefix("gifmp4:")
+        } else {
+            id
+        }
+    }
 
     Text(
         text = metadata.title,
@@ -424,8 +446,21 @@ private fun SelectionContent(
     ) {
         items(metadata.formats, key = { it.formatId }) { format ->
             val isSelected = selected.contains(format.formatId)
-            val isVideo = format.formatId.startsWith("vid:")
-            val previewUrl = if (isVideo) metadata.thumbnailUrl else format.formatId.substringAfter(":")
+            val isGif = format.kind == MediaKind.GIF || format.formatId.startsWith("gif:") || format.formatId.startsWith("gifmp4:")
+            val isVideo = !isGif && (format.kind == MediaKind.VIDEO || format.formatId.startsWith("vid:"))
+            val isAudio = format.kind == MediaKind.AUDIO || format.formatId.startsWith("aud:")
+            val rawUrl = format.sourceUrl ?: format.formatId.substringAfter(":")
+            val previewUrl = when {
+                isGif -> format.previewUrl ?: rawUrl
+                isVideo -> format.previewUrl ?: metadata.thumbnailUrl
+                else -> rawUrl
+            }
+            val typeBadge = when {
+                isGif -> "GIF"
+                isVideo -> "Video"
+                isAudio -> "Audio"
+                else -> "Image"
+            }
 
             Box(
                 modifier = Modifier
@@ -441,7 +476,14 @@ private fun SelectionContent(
                         if (isSelected) selected.remove(format.formatId) else selected.add(format.formatId)
                     }
             ) {
-                if (!previewUrl.isNullOrBlank()) {
+                if (isGif && !previewUrl.isNullOrBlank()) {
+                    AnimatedGifPreview(
+                        url = previewUrl,
+                        posterUrl = metadata.thumbnailUrl,
+                        isVideoBacked = format.isMp4Gif,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else if (!previewUrl.isNullOrBlank()) {
                     AsyncImage(
                         model = previewUrl,
                         contentDescription = null,
@@ -466,6 +508,21 @@ private fun SelectionContent(
                         )
                     }
                 }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = typeBadge,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                }
                 if (isSelected) {
                     Box(
                         modifier = Modifier
@@ -488,6 +545,37 @@ private fun SelectionContent(
         }
     }
 
+    if (selectedMp4Gifs.isNotEmpty()) {
+        Spacer(modifier = Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Save GIF as",
+                fontSize = 12.sp,
+                color = TextSecondary
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GifModeChip(
+                    label = "MP4 (Original)",
+                    selected = !saveMp4GifsAsRealGif,
+                    onClick = { saveMp4GifsAsRealGif = false }
+                )
+                GifModeChip(
+                    label = "GIF (.gif)",
+                    selected = saveMp4GifsAsRealGif,
+                    onClick = { saveMp4GifsAsRealGif = true }
+                )
+            }
+        }
+        if (hasLargeGif) {
+            Spacer(modifier = Modifier.height(8.dp))
+            LargeGifWarningBanner(estimatedBytes = estimatedGifTotal)
+        }
+    }
+
     Spacer(modifier = Modifier.height(14.dp))
 
     if (waitlistRules.isNotEmpty()) {
@@ -505,13 +593,13 @@ private fun SelectionContent(
     ) {
         SiphonSecondaryButton(
             text = "Download later",
-            onClick = { onDownloadSelected(metadata, selected.toList(), true, chosenRuleId) },
+            onClick = { onDownloadSelected(metadata, resolvedSelectionIds(), true, chosenRuleId) },
             enabled = selected.isNotEmpty(),
             modifier = Modifier.weight(1f)
         )
         SiphonPrimaryButton(
             text = if (selected.isEmpty()) "Download" else "Download ${selected.size}",
-            onClick = { onDownloadSelected(metadata, selected.toList(), false, chosenRuleId) },
+            onClick = { onDownloadSelected(metadata, resolvedSelectionIds(), false, chosenRuleId) },
             enabled = selected.isNotEmpty(),
             modifier = Modifier.weight(1f)
         )
@@ -533,6 +621,18 @@ private fun MetadataContent(
     var chosenRuleId by remember(metadata.url, defaultRuleId) { mutableStateOf(defaultRuleId) }
     val selected = metadata.formats.firstOrNull { it.formatId == selectedId }
 
+    val firstFormat = metadata.formats.firstOrNull()
+    val primaryKind = firstFormat?.kind ?: MediaKind.VIDEO
+    val isGifMedia = primaryKind == MediaKind.GIF
+    val gifPreviewUrl = firstFormat?.previewUrl ?: firstFormat?.sourceUrl ?: metadata.thumbnailUrl
+    val mediaTypeBadge = when (primaryKind) {
+        MediaKind.GIF -> "GIF"
+        MediaKind.IMAGE -> "Image"
+        MediaKind.AUDIO -> "Audio"
+        MediaKind.VIDEO -> "Video"
+        MediaKind.FILE -> "File"
+    }
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -540,7 +640,19 @@ private fun MetadataContent(
             .clip(RoundedCornerShape(18.dp))
             .background(DarkElevated)
     ) {
-        if (!metadata.thumbnailUrl.isNullOrBlank()) {
+        if (isGifMedia && !gifPreviewUrl.isNullOrBlank()) {
+            AnimatedGifPreview(
+                url = gifPreviewUrl,
+                posterUrl = metadata.thumbnailUrl,
+                isVideoBacked = firstFormat?.isMp4Gif == true,
+                modifier = Modifier.fillMaxSize()
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(SiphonMediaScrim)
+            )
+        } else if (!metadata.thumbnailUrl.isNullOrBlank()) {
             AsyncImage(
                 model = ImageRequest.Builder(context)
                     .data(metadata.thumbnailUrl)
@@ -563,6 +675,23 @@ private fun MetadataContent(
                 modifier = Modifier
                     .size(40.dp)
                     .align(Alignment.Center)
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(10.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color.Black.copy(alpha = 0.78f))
+                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(8.dp))
+                .padding(horizontal = 8.dp, vertical = 3.dp)
+        ) {
+            Text(
+                text = mediaTypeBadge,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White
             )
         }
 
@@ -606,10 +735,19 @@ private fun MetadataContent(
     Spacer(modifier = Modifier.height(16.dp))
 
     val videoFormats = metadata.formats.filter { !it.isAudioOnly }
-    val audioFormats = metadata.formats.filter { it.isAudioOnly }
+    val audioFormats = if (metadata.hasAudio && !isGifMedia) {
+        metadata.formats.filter { it.isAudioOnly }
+    } else {
+        emptyList()
+    }
 
     Text(
-        text = if (metadata.formats.size > 1) "Choose quality or audio" else "Ready to download",
+        text = when {
+            isGifMedia && metadata.formats.size > 1 -> "Choose GIF format"
+            metadata.formats.size > 1 && audioFormats.isNotEmpty() -> "Choose quality or audio"
+            metadata.formats.size > 1 -> "Choose quality"
+            else -> "Ready to download"
+        },
         fontSize = 12.sp,
         fontWeight = FontWeight.SemiBold,
         color = TextSecondary
@@ -656,6 +794,13 @@ private fun MetadataContent(
                 onClick = { selectedId = format.formatId }
             )
         }
+    }
+
+    val isGifConvertSelected = selected != null &&
+        (selected.formatId == "gif:convert" || selected.formatId.startsWith("mp4gif:gif:"))
+    if (isGifConvertSelected && selected != null && selected.estimatedGifBytes >= MediaDetector.GIF_WARN_BYTES) {
+        Spacer(modifier = Modifier.height(10.dp))
+        LargeGifWarningBanner(estimatedBytes = selected.estimatedGifBytes)
     }
 
     val sizeText = if (selected != null && selected.fileSizeApprox > 0L) selected.formattedSize else null
@@ -821,18 +966,31 @@ private fun QualityRow(
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = if (format.isAudioOnly) Icons.Default.MusicNote else Icons.Default.VolumeUp,
-                        contentDescription = null,
-                        tint = TextMuted,
-                        modifier = Modifier.size(12.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
+                    if (format.isAudioOnly || format.hasAudio) {
+                        Icon(
+                            imageVector = if (format.isAudioOnly) Icons.Default.MusicNote else Icons.Default.VolumeUp,
+                            contentDescription = null,
+                            tint = TextMuted,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                    }
                     Text(
                         text = when {
-                            format.formatId == "gif:convert" || format.ext.equals("gif", ignoreCase = true) -> "GIF animated"
-                            format.isAudioOnly -> "${format.ext.uppercase()} audio"
-                            else -> "${format.ext.uppercase()} with audio"
+                            format.formatId == "gif:convert" || format.formatId.startsWith("mp4gif:gif:") ->
+                                "Real .gif (converted from MP4)"
+                            format.isMp4Gif && format.ext.equals("mp4", ignoreCase = true) ->
+                                "Silent looping MP4 (smaller, sharper)"
+                            format.kind == MediaKind.GIF || format.ext.equals("gif", ignoreCase = true) ->
+                                "Animated GIF"
+                            format.kind == MediaKind.IMAGE ->
+                                "${format.ext.uppercase()} image"
+                            format.isAudioOnly ->
+                                "${format.ext.uppercase()} audio"
+                            !format.hasAudio ->
+                                "${format.ext.uppercase()} (no audio)"
+                            else ->
+                                "${format.ext.uppercase()} with audio"
                         },
                         fontSize = 11.sp,
                         color = TextMuted
@@ -846,6 +1004,51 @@ private fun QualityRow(
             fontSize = 13.sp,
             fontWeight = FontWeight.Medium,
             color = TextSecondary
+        )
+    }
+}
+
+@Composable
+private fun GifModeChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) PrimaryGradientStart.copy(alpha = 0.2f) else DarkElevated)
+            .border(
+                width = 1.dp,
+                color = if (selected) PrimaryGradientStart else DarkBorder,
+                shape = RoundedCornerShape(10.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+    ) {
+        Text(
+            text = label,
+            fontSize = 11.5.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (selected) TextPrimary else TextSecondary
+        )
+    }
+}
+
+@Composable
+private fun LargeGifWarningBanner(estimatedBytes: Long) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(AccentWarning.copy(alpha = 0.14f))
+            .border(1.dp, AccentWarning.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 9.dp)
+    ) {
+        Text(
+            text = "Large GIF (~${formatFileSize(estimatedBytes)}). Save as MP4 is smaller and sharper.",
+            fontSize = 12.sp,
+            color = AccentWarning
         )
     }
 }

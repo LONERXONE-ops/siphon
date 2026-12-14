@@ -9,6 +9,7 @@ import com.lonerxone.siphon.data.db.entity.DownloadStatus
 import com.lonerxone.siphon.data.db.entity.WaitlistRule
 import com.lonerxone.siphon.data.engine.RequestHeaderRegistry
 import com.lonerxone.siphon.data.engine.model.MediaFormat
+import com.lonerxone.siphon.data.engine.model.MediaKind
 import com.lonerxone.siphon.data.engine.model.MediaMetadata
 import com.lonerxone.siphon.data.network.NetworkMonitor
 import com.lonerxone.siphon.data.network.NetworkState
@@ -195,11 +196,12 @@ class HomeViewModel @Inject constructor(
         }
         viewModelScope.launch {
             try {
+                val (resolvedMeta, resolvedFormatId, resolvedLabel) = resolveDirectFormat(metadata, formatId, formatLabel)
                 repository.downloadLater(
-                    url = metadata.url,
-                    metadata = metadata,
-                    formatId = formatId,
-                    formatLabel = formatLabel,
+                    url = resolvedMeta.url,
+                    metadata = resolvedMeta,
+                    formatId = resolvedFormatId,
+                    formatLabel = resolvedLabel,
                     ruleId = ruleId
                 )
                 _addSheetState.value = AddSheetUiState.Idle
@@ -221,7 +223,51 @@ class HomeViewModel @Inject constructor(
     }
 
     private fun isSelectionId(id: String?): Boolean {
-        return id != null && (id.startsWith("img:") || id.startsWith("vid:") || id.startsWith("aud:"))
+        return id != null && (
+            id.startsWith("img:") ||
+                id.startsWith("vid:") ||
+                id.startsWith("aud:") ||
+                id.startsWith("gif:") ||
+                id.startsWith("gifmp4:") ||
+                id.startsWith("gifmp4_convert:")
+            )
+    }
+
+    private fun resolveDirectFormat(
+        metadata: MediaMetadata,
+        formatId: String?,
+        formatLabel: String?
+    ): Triple<MediaMetadata, String?, String?> {
+        if (formatId == null) return Triple(metadata, null, formatLabel)
+        if (!formatId.startsWith("mp4gif:mp4:") && !formatId.startsWith("mp4gif:gif:")) {
+            return Triple(metadata, formatId, formatLabel)
+        }
+        val convertToGif = formatId.startsWith("mp4gif:gif:")
+        val directUrl = formatId.removePrefix("mp4gif:mp4:").removePrefix("mp4gif:gif:")
+        val actualFormatId = if (convertToGif) "gif:convert" else "direct"
+        val ext = if (convertToGif) "gif" else "mp4"
+        val label = formatLabel ?: if (convertToGif) "Save as GIF (.gif)" else "Save as MP4 (Original)"
+        val originalFormat = metadata.formats.firstOrNull { it.formatId == formatId }
+
+        RequestHeaderRegistry.put(directUrl, mapOf("Referer" to metadata.url), true)
+
+        val resolvedMeta = metadata.copy(
+            url = directUrl,
+            isDirectFile = true,
+            hasAudio = false,
+            formats = listOf(
+                (originalFormat ?: MediaFormat(formatId = actualFormatId, label = label, ext = ext, kind = MediaKind.GIF)).copy(
+                    formatId = actualFormatId,
+                    label = label,
+                    ext = ext,
+                    kind = MediaKind.GIF,
+                    isMp4Gif = true,
+                    hasAudio = false,
+                    sourceUrl = directUrl
+                )
+            )
+        )
+        return Triple(resolvedMeta, actualFormatId, label)
     }
 
     private suspend fun queueSelected(
@@ -236,13 +282,32 @@ class HomeViewModel @Inject constructor(
             val url = id.substringAfter(":")
             val isImage = id.startsWith("img:")
             val isAudio = id.startsWith("aud:")
-            val ext = extensionOf(url, when {
-                isImage -> "jpg"
-                isAudio -> "mp3"
-                else -> "mp4"
-            })
+            val convertMp4ToGif = id.startsWith("gifmp4_convert:")
+            val isMp4Gif = id.startsWith("gifmp4:") || convertMp4ToGif
+            val isGif = id.startsWith("gif:") || isMp4Gif
+            val matchedFormat = metadata.formats.firstOrNull {
+                it.sourceUrl == url || it.formatId == id || it.formatId.substringAfter(":") == url
+            }
+
+            val ext = when {
+                convertMp4ToGif -> "gif"
+                isMp4Gif -> "mp4"
+                isGif -> extensionOf(url, matchedFormat?.ext?.ifBlank { "gif" } ?: "gif")
+                isImage -> extensionOf(url, matchedFormat?.ext?.ifBlank { "jpg" } ?: "jpg")
+                isAudio -> extensionOf(url, matchedFormat?.ext?.ifBlank { "mp3" } ?: "mp3")
+                else -> extensionOf(url, matchedFormat?.ext?.ifBlank { "mp4" } ?: "mp4")
+            }
+            val kind = when {
+                isGif -> MediaKind.GIF
+                isImage -> MediaKind.IMAGE
+                isAudio -> MediaKind.AUDIO
+                else -> MediaKind.VIDEO
+            }
+            val actualFormatId = if (convertMp4ToGif) "gif:convert" else "direct"
             val label = when {
-                ext == "gif" -> "GIF (gif)"
+                convertMp4ToGif -> "GIF (.gif)"
+                isMp4Gif -> "GIF (MP4)"
+                isGif -> "GIF ($ext)"
                 isImage -> "Image ($ext)"
                 isAudio -> "Audio ($ext)"
                 else -> "Video ($ext)"
@@ -253,28 +318,42 @@ class HomeViewModel @Inject constructor(
             val item = MediaMetadata(
                 url = url,
                 title = metadata.title.take(70) + if (ids.size > 1) " (${index + 1})" else "",
-                thumbnailUrl = if (isImage) url else metadata.thumbnailUrl,
-                durationSeconds = 0L,
+                thumbnailUrl = when {
+                    isImage || (isGif && !isMp4Gif) -> url
+                    else -> matchedFormat?.previewUrl ?: metadata.thumbnailUrl
+                },
+                durationSeconds = matchedFormat?.durationSeconds?.toLong() ?: 0L,
                 site = metadata.site,
                 formats = listOf(
                     MediaFormat(
-                        formatId = "direct",
+                        formatId = actualFormatId,
                         label = label,
                         ext = ext,
-                        fileSizeApprox = 0L,
-                        isAudioOnly = isAudio
+                        fileSizeApprox = if (convertMp4ToGif) matchedFormat?.estimatedGifBytes ?: 0L else 0L,
+                        isAudioOnly = isAudio,
+                        kind = kind,
+                        previewUrl = matchedFormat?.previewUrl ?: url,
+                        sourceUrl = url,
+                        isMp4Gif = isMp4Gif,
+                        hasAudio = !isGif && !isImage && (matchedFormat?.hasAudio ?: true),
+                        estimatedGifBytes = matchedFormat?.estimatedGifBytes ?: 0L,
+                        width = matchedFormat?.width ?: 0,
+                        height = matchedFormat?.height ?: 0,
+                        fps = matchedFormat?.fps ?: 0.0,
+                        durationSeconds = matchedFormat?.durationSeconds ?: 0.0
                     )
                 ),
-                isDirectFile = true
+                isDirectFile = true,
+                hasAudio = !isGif && !isImage && (matchedFormat?.hasAudio ?: true)
             )
 
             val result = if (later) {
-                repository.downloadLater(url = url, metadata = item, formatId = "direct", formatLabel = label, ruleId = ruleId)
+                repository.downloadLater(url = url, metadata = item, formatId = actualFormatId, formatLabel = label, ruleId = ruleId)
             } else {
                 repository.downloadNow(
                     url = url,
                     metadata = item,
-                    formatId = "direct",
+                    formatId = actualFormatId,
                     formatLabel = label,
                     mobileDataApproved = mobileApproved
                 )
@@ -303,11 +382,12 @@ class HomeViewModel @Inject constructor(
     ) {
         viewModelScope.launch {
             try {
+                val (resolvedMeta, resolvedFormatId, resolvedLabel) = resolveDirectFormat(metadata, formatId, formatLabel)
                 val result = repository.downloadNow(
-                    url = metadata.url,
-                    metadata = metadata,
-                    formatId = formatId,
-                    formatLabel = formatLabel,
+                    url = resolvedMeta.url,
+                    metadata = resolvedMeta,
+                    formatId = resolvedFormatId,
+                    formatLabel = resolvedLabel,
                     mobileDataApproved = mobileApproved
                 )
                 if (result.isSuccess) {
