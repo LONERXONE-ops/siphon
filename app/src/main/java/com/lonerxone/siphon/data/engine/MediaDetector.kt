@@ -1,8 +1,6 @@
 package com.lonerxone.siphon.data.engine
 
 import com.lonerxone.siphon.data.engine.model.MediaKind
-import org.json.JSONArray
-import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
 import java.net.URI
@@ -499,11 +497,7 @@ object MediaDetector {
      * - Preserves every media item in multi-media tweets with its exact MediaKind.
      */
     fun parseXJson(jsonText: String): XParseResult {
-        val root = try {
-            JSONObject(jsonText)
-        } catch (_: Exception) {
-            return XParseResult("", emptyList())
-        }
+        val root = SimpleJson.parseObject(jsonText) ?: return XParseResult("", emptyList())
 
         val items = mutableListOf<DetectedMediaItem>()
         val seenUrls = HashSet<String>()
@@ -515,32 +509,32 @@ object MediaDetector {
         }
 
         // 1. fxtwitter format: { "tweet": { "text": ..., "media": { "all": [...], "videos": [...], "photos": [...] } } }
-        val tweet = root.optJSONObject("tweet")
+        val tweet = root.obj("tweet")
         if (tweet != null) {
-            val media = tweet.optJSONObject("media")
-            val all = media?.optJSONArray("all")
-            if (all != null && all.length() > 0) {
-                for (i in 0 until all.length()) {
-                    val m = all.optJSONObject(i) ?: continue
+            val media = tweet.obj("media")
+            val all = media?.arr("all")
+            if (all != null && all.isNotEmpty()) {
+                for (el in all) {
+                    val m = el as? SimpleJson.Obj ?: continue
                     val parsed = parseSingleXMediaObject(m)
                     if (parsed != null) addUnique(parsed)
-                    else if (isTweetGifPosterUrl(m.optString("url")) || isTweetGifPosterUrl(m.optString("thumbnail_url"))) {
+                    else if (isTweetGifPosterUrl(m.str("url")) || isTweetGifPosterUrl(m.str("thumbnail_url"))) {
                         hadGifPosterOnly = true
                     }
                 }
             } else {
-                val vids = media?.optJSONArray("videos")
+                val vids = media?.arr("videos")
                 if (vids != null) {
-                    for (i in 0 until vids.length()) {
-                        val v = vids.optJSONObject(i) ?: continue
+                    for (el in vids) {
+                        val v = el as? SimpleJson.Obj ?: continue
                         parseSingleXMediaObject(v, forceVideoOrGif = true)?.let { addUnique(it) }
                     }
                 }
-                val photos = media?.optJSONArray("photos")
+                val photos = media?.arr("photos")
                 if (photos != null) {
-                    for (i in 0 until photos.length()) {
-                        val p = photos.optJSONObject(i) ?: continue
-                        val url = p.optString("url").orEmpty()
+                    for (el in photos) {
+                        val p = el as? SimpleJson.Obj ?: continue
+                        val url = p.str("url")
                         if (!url.startsWith("http")) continue
                         if (isTwitterVideoPosterUrl(url)) {
                             hadGifPosterOnly = true
@@ -553,15 +547,15 @@ object MediaDetector {
                                 ext = guessExtFromUrl(url, "jpg"),
                                 thumbnailUrl = url,
                                 hasAudio = false,
-                                width = p.optInt("width", 0),
-                                height = p.optInt("height", 0)
+                                width = p.int("width", 0),
+                                height = p.int("height", 0)
                             )
                         )
                     }
                 }
             }
-            val text = tweet.optString("text").replace("\n", " ").trim().take(80)
-            val author = tweet.optJSONObject("author")?.optString("name").orEmpty()
+            val text = tweet.str("text").replace("\n", " ").trim().take(80)
+            val author = tweet.obj("author")?.str("name").orEmpty()
             return XParseResult(
                 title = if (text.isNotBlank()) text else author,
                 items = filterPosters(items),
@@ -570,18 +564,18 @@ object MediaDetector {
         }
 
         // 2. vxtwitter format: { "media_extended": [...], "text": ..., "user_name": ... }
-        val vxArr = root.optJSONArray("media_extended")
+        val vxArr = root.arr("media_extended")
         if (vxArr != null) {
-            for (i in 0 until vxArr.length()) {
-                val m = vxArr.optJSONObject(i) ?: continue
+            for (el in vxArr) {
+                val m = el as? SimpleJson.Obj ?: continue
                 val parsed = parseSingleXMediaObject(m)
                 if (parsed != null) addUnique(parsed)
-                else if (isTweetGifPosterUrl(m.optString("url")) || isTweetGifPosterUrl(m.optString("thumbnail_url"))) {
+                else if (isTweetGifPosterUrl(m.str("url")) || isTweetGifPosterUrl(m.str("thumbnail_url"))) {
                     hadGifPosterOnly = true
                 }
             }
-            val text = root.optString("text").replace("\n", " ").trim().take(80)
-            val author = root.optString("user_name").orEmpty()
+            val text = root.str("text").replace("\n", " ").trim().take(80)
+            val author = root.str("user_name")
             return XParseResult(
                 title = if (text.isNotBlank()) text else author,
                 items = filterPosters(items),
@@ -590,20 +584,20 @@ object MediaDetector {
         }
 
         // 3. Raw Twitter API / syndication / GraphQL: extended_entities.media or mediaDetails
-        val rawArr = root.optJSONObject("extended_entities")?.optJSONArray("media")
-            ?: root.optJSONArray("mediaDetails")
-            ?: root.optJSONObject("legacy")?.optJSONObject("extended_entities")?.optJSONArray("media")
+        val rawArr = root.obj("extended_entities")?.arr("media")
+            ?: root.arr("mediaDetails")
+            ?: root.obj("legacy")?.obj("extended_entities")?.arr("media")
         if (rawArr != null) {
-            for (i in 0 until rawArr.length()) {
-                val m = rawArr.optJSONObject(i) ?: continue
+            for (el in rawArr) {
+                val m = el as? SimpleJson.Obj ?: continue
                 val parsed = parseSingleXMediaObject(m)
                 if (parsed != null) addUnique(parsed)
-                else if (isTweetGifPosterUrl(m.optString("media_url_https"))) {
+                else if (isTweetGifPosterUrl(m.str("media_url_https"))) {
                     hadGifPosterOnly = true
                 }
             }
-            val text = root.optString("text")
-                .ifBlank { root.optJSONObject("legacy")?.optString("full_text").orEmpty() }
+            val text = root.str("text")
+                .ifBlank { root.obj("legacy")?.str("full_text").orEmpty() }
                 .replace("\n", " ").trim().take(80)
             return XParseResult(
                 title = text,
@@ -615,17 +609,17 @@ object MediaDetector {
         return XParseResult("", emptyList())
     }
 
-    private fun parseSingleXMediaObject(m: JSONObject, forceVideoOrGif: Boolean = false): DetectedMediaItem? {
-        val type = m.optString("type").lowercase()
-        val rawUrl = m.optString("url")
-            .ifBlank { m.optString("media_url_https") }
-            .ifBlank { m.optString("media_url") }
-        val thumb = m.optString("thumbnail_url")
-            .ifBlank { m.optString("media_url_https") }
+    private fun parseSingleXMediaObject(m: SimpleJson.Obj, forceVideoOrGif: Boolean = false): DetectedMediaItem? {
+        val type = m.str("type").lowercase()
+        val rawUrl = m.str("url")
+            .ifBlank { m.str("media_url_https") }
+            .ifBlank { m.str("media_url") }
+        val thumb = m.str("thumbnail_url")
+            .ifBlank { m.str("media_url_https") }
             .takeIf { it.startsWith("http") }
 
-        val bestVariant = bestMp4VariantUrl(m.optJSONObject("video_info")?.optJSONArray("variants"))
-            ?: bestMp4VariantUrl(m.optJSONArray("variants"))
+        val bestVariant = bestMp4VariantUrl(m.obj("video_info")?.arr("variants"))
+            ?: bestMp4VariantUrl(m.arr("variants"))
 
         val videoUrl = when {
             bestVariant != null -> bestVariant
@@ -638,11 +632,20 @@ object MediaDetector {
 
         if (isAnimatedGif || isVideo) {
             if (videoUrl.isBlank()) return null
-            val durationMs = m.optJSONObject("video_info")?.optLong("duration_millis", 0L) ?: 0L
+            val durationMs = m.obj("video_info")?.long("duration_millis", 0L) ?: 0L
             val durationSec = if (durationMs > 0L) durationMs / 1000.0
-            else m.optDouble("duration", m.optDouble("duration_millis", 0.0) / 1000.0).takeIf { !it.isNaN() && it > 0 } ?: 0.0
-            val w = m.optInt("width", m.optJSONObject("original_info")?.optInt("width", 0) ?: 0)
-            val h = m.optInt("height", m.optJSONObject("original_info")?.optInt("height", 0) ?: 0)
+            else {
+                val d = m.dbl("duration", Double.NaN)
+                when {
+                    !d.isNaN() && d > 0.0 -> d
+                    else -> {
+                        val ms = m.dbl("duration_millis", 0.0)
+                        if (ms > 0.0) ms / 1000.0 else 0.0
+                    }
+                }
+            }
+            val w = m.int("width", m.obj("original_info")?.int("width", 0) ?: 0)
+            val h = m.int("height", m.obj("original_info")?.int("height", 0) ?: 0)
             return DetectedMediaItem(
                 url = videoUrl,
                 kind = if (isAnimatedGif) MediaKind.GIF else MediaKind.VIDEO,
@@ -666,22 +669,22 @@ object MediaDetector {
             ext = guessExtFromUrl(rawUrl, if (realGif) "gif" else "jpg"),
             thumbnailUrl = thumb ?: rawUrl,
             hasAudio = false,
-            width = m.optInt("width", 0),
-            height = m.optInt("height", 0)
+            width = m.int("width", 0),
+            height = m.int("height", 0)
         )
     }
 
-    private fun bestMp4VariantUrl(variants: JSONArray?): String? {
-        if (variants == null || variants.length() == 0) return null
+    private fun bestMp4VariantUrl(variants: List<Any?>?): String? {
+        if (variants.isNullOrEmpty()) return null
         var bestUrl: String? = null
         var bestBitrate = -1L
-        for (i in 0 until variants.length()) {
-            val v = variants.optJSONObject(i) ?: continue
-            val ct = v.optString("content_type").lowercase()
-            val u = v.optString("url")
+        for (el in variants) {
+            val v = el as? SimpleJson.Obj ?: continue
+            val ct = v.str("content_type").lowercase()
+            val u = v.str("url")
             if (!u.startsWith("http")) continue
             if (ct.isNotBlank() && ct != "video/mp4") continue
-            val bitrate = v.optLong("bitrate", 0L)
+            val bitrate = v.long("bitrate", 0L)
             if (bestUrl == null || bitrate >= bestBitrate) {
                 bestBitrate = bitrate
                 bestUrl = u
@@ -745,5 +748,137 @@ object MediaDetector {
         // Palette-optimized LZW GIF typically averages ~0.18 bytes per pixel-frame
         val totalFrames = fps * durationSeconds
         return (width.toDouble() * height.toDouble() * totalFrames * 0.18).toLong().coerceAtLeast(16_384L)
+    }
+}
+
+/**
+ * Tiny pure-Kotlin JSON parser so MediaDetector has zero Android/org.json dependency
+ * and runs identically on Android and JVM unit tests.
+ */
+private class SimpleJson(private val s: String) {
+    private var pos = 0
+
+    class Obj(private val map: Map<String, Any?>) {
+        fun obj(key: String): Obj? = map[key] as? Obj
+        @Suppress("UNCHECKED_CAST")
+        fun arr(key: String): List<Any?>? = map[key] as? List<Any?>
+        fun str(key: String): String = (map[key] as? String).orEmpty()
+        fun int(key: String, default: Int): Int = (map[key] as? Number)?.toInt() ?: default
+        fun long(key: String, default: Long): Long = (map[key] as? Number)?.toLong() ?: default
+        fun dbl(key: String, default: Double): Double = (map[key] as? Number)?.toDouble() ?: default
+    }
+
+    private fun skipWs() {
+        while (pos < s.length && s[pos].isWhitespace()) pos++
+    }
+
+    private fun parseValue(): Any? {
+        skipWs()
+        if (pos >= s.length) return null
+        return when (s[pos]) {
+            '{' -> parseObject()
+            '[' -> parseArray()
+            '"' -> parseString()
+            't' -> { pos += 4; true }
+            'f' -> { pos += 5; false }
+            'n' -> { pos += 4; null }
+            else -> parseNumber()
+        }
+    }
+
+    private fun parseObject(): Obj {
+        pos++ // '{'
+        val map = LinkedHashMap<String, Any?>()
+        skipWs()
+        if (pos < s.length && s[pos] == '}') {
+            pos++
+            return Obj(map)
+        }
+        while (pos < s.length) {
+            skipWs()
+            if (pos >= s.length || s[pos] != '"') break
+            val key = parseString()
+            skipWs()
+            if (pos < s.length && s[pos] == ':') pos++
+            map[key] = parseValue()
+            skipWs()
+            if (pos < s.length && s[pos] == ',') {
+                pos++
+            } else {
+                if (pos < s.length && s[pos] == '}') pos++
+                break
+            }
+        }
+        return Obj(map)
+    }
+
+    private fun parseArray(): List<Any?> {
+        pos++ // '['
+        val list = ArrayList<Any?>()
+        skipWs()
+        if (pos < s.length && s[pos] == ']') {
+            pos++
+            return list
+        }
+        while (pos < s.length) {
+            list.add(parseValue())
+            skipWs()
+            if (pos < s.length && s[pos] == ',') {
+                pos++
+            } else {
+                if (pos < s.length && s[pos] == ']') pos++
+                break
+            }
+        }
+        return list
+    }
+
+    private fun parseString(): String {
+        pos++ // opening '"'
+        val sb = StringBuilder()
+        while (pos < s.length) {
+            val c = s[pos++]
+            if (c == '"') break
+            if (c == '\\' && pos < s.length) {
+                when (val esc = s[pos++]) {
+                    '"' -> sb.append('"')
+                    '\\' -> sb.append('\\')
+                    '/' -> sb.append('/')
+                    'b' -> sb.append('\b')
+                    'f' -> sb.append('\u000C')
+                    'n' -> sb.append('\n')
+                    'r' -> sb.append('\r')
+                    't' -> sb.append('\t')
+                    'u' -> if (pos + 4 <= s.length) {
+                        val hex = s.substring(pos, pos + 4)
+                        pos += 4
+                        sb.append(hex.toInt(16).toChar())
+                    }
+                    else -> sb.append(esc)
+                }
+            } else {
+                sb.append(c)
+            }
+        }
+        return sb.toString()
+    }
+
+    private fun parseNumber(): Number {
+        val start = pos
+        while (pos < s.length && (s[pos].isDigit() || s[pos] in "-+.eE")) pos++
+        val raw = s.substring(start, pos)
+        return if (raw.contains('.') || raw.contains('e', ignoreCase = true)) {
+            raw.toDoubleOrNull() ?: 0.0
+        } else {
+            raw.toLongOrNull() ?: 0L
+        }
+    }
+
+    companion object {
+        fun parseObject(text: String): Obj? = try {
+            SimpleJson(text).parseValue() as? Obj
+        } catch (_: Exception) {
+            null
+        }
     }
 }

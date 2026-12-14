@@ -37,7 +37,7 @@ class MediaDetectorTest {
             }
         """.trimIndent()
 
-        val result = MediaDetector.parseXJson(json, "https://x.com/user/status/12345")
+        val result = MediaDetector.parseXJson(json)
 
         assertThat(result.items).hasSize(1)
         val item = result.items.first()
@@ -74,7 +74,7 @@ class MediaDetectorTest {
             }
         """.trimIndent()
 
-        val result = MediaDetector.parseXJson(json, "https://x.com/user/status/67890")
+        val result = MediaDetector.parseXJson(json)
 
         assertThat(result.items).hasSize(1)
         val item = result.items.first()
@@ -119,7 +119,7 @@ class MediaDetectorTest {
             }
         """.trimIndent()
 
-        val result = MediaDetector.parseXJson(json, "https://x.com/user/status/99999")
+        val result = MediaDetector.parseXJson(json)
 
         assertThat(result.items).hasSize(4)
         assertThat(result.items.map { it.kind }).containsExactly(
@@ -151,7 +151,7 @@ class MediaDetectorTest {
             }
         """.trimIndent()
 
-        val result = MediaDetector.parseXJson(json, "https://x.com/user/status/55555")
+        val result = MediaDetector.parseXJson(json)
 
         assertThat(result.items).isEmpty()
         assertThat(result.hadGifPosterOnly).isTrue()
@@ -262,35 +262,36 @@ class MediaDetectorTest {
 
     @Test
     fun planGifConversion_keepsSourceFpsCappedAt25AndWarnsWhenLarge() {
-        // 18 fps source -> preserved at 18 fps (never hardcoded to 15), original 480px width kept
+        // 18 fps source -> preserved at 18 fps (never hardcoded to 15), targetWidth == 0 (original preserved)
         val smallPlan = MediaDetector.planGifConversion(
-            width = 480,
-            height = 270,
+            sourceWidth = 480,
+            sourceHeight = 270,
             sourceFps = 18.0,
             durationSeconds = 3.0
         )
         assertThat(smallPlan.targetFps).isWithin(0.01).of(18.0)
-        assertThat(smallPlan.targetWidth).isEqualTo(480)
+        assertThat(smallPlan.targetWidth).isEqualTo(0)
         assertThat(smallPlan.shouldWarnLarge).isFalse()
 
         // 60 fps source -> capped at 25 fps
         val cappedPlan = MediaDetector.planGifConversion(
-            width = 480,
-            height = 270,
+            sourceWidth = 480,
+            sourceHeight = 270,
             sourceFps = 60.0,
             durationSeconds = 3.0
         )
         assertThat(cappedPlan.targetFps).isWithin(0.01).of(MediaDetector.MAX_GIF_FPS)
 
-        // Huge 1080p 25fps 20-second clip -> warns user and downscales width to avoid massive GIF
+        // Huge 1080p 30fps 20-second clip -> warns user and downscales width to avoid massive GIF
         val largePlan = MediaDetector.planGifConversion(
-            width = 1920,
-            height = 1080,
+            sourceWidth = 1920,
+            sourceHeight = 1080,
             sourceFps = 30.0,
             durationSeconds = 20.0
         )
         assertThat(largePlan.targetFps).isWithin(0.01).of(MediaDetector.MAX_GIF_FPS)
         assertThat(largePlan.shouldWarnLarge).isTrue()
+        assertThat(largePlan.targetWidth).isGreaterThan(0)
         assertThat(largePlan.targetWidth).isLessThan(1920)
     }
 }
