@@ -47,39 +47,84 @@ class Aria2cEngine @Inject constructor(
             val contentLength = probeResult.contentLength
             val contentType = probeResult.contentType
             val disposition = probeResult.disposition
+            val headerBytes = probeResult.headerBytes
 
             if (contentType.startsWith("text/html")) {
                 throw IOException("This link is a web page, not a file")
             }
 
-            val filename = withExtension(baseNameFor(url, disposition), contentType)
-            val ext = filename.substringAfterLast('.', "bin").lowercase()
-            val kind = kindOf(contentType, ext)
-            val isGif = ext == "gif" || contentType == "image/gif"
-            val label = when {
-                isGif -> "GIF (gif)"
-                kind == "IMAGE" -> "Image ($ext)"
-                kind == "VIDEO" -> "Video ($ext)"
-                kind == "AUDIO" -> "Audio ($ext)"
-                else -> "File ($ext)"
-            }
-
-            val format = MediaFormat(
-                formatId = "direct",
-                label = label,
-                ext = ext,
-                fileSizeApprox = if (contentLength > 0L) contentLength else 0L,
-                isAudioOnly = kind == "AUDIO"
+            val detected = MediaDetector.classifyUrl(
+                url = url,
+                contentType = contentType,
+                headerBytes = headerBytes
             )
+            val sniffed = headerBytes?.let { MediaDetector.sniffHeader(it) }
+
+            val rawBase = baseNameFor(url, disposition)
+            val filename = withExtension(rawBase, sniffed?.mimeType ?: contentType, sniffed?.ext)
+            val ext = sniffed?.ext ?: detected?.ext ?: filename.substringAfterLast('.', "bin").lowercase()
+            val kind = detected?.kind ?: sniffed?.kind ?: kindOf(contentType, ext)
+            val isMp4Gif = detected?.isMp4Gif == true
+
+            val formats = if (isMp4Gif) {
+                val plan = MediaDetector.planGifConversion(480, 480, 20.0, 4.0)
+                listOf(
+                    MediaFormat(
+                        formatId = "direct",
+                        label = "Save as MP4 (Original)",
+                        ext = "mp4",
+                        fileSizeApprox = if (contentLength > 0L) contentLength else 0L,
+                        kind = com.lonerxone.siphon.data.engine.model.MediaKind.GIF,
+                        previewUrl = url,
+                        sourceUrl = url,
+                        isMp4Gif = true,
+                        hasAudio = false
+                    ),
+                    MediaFormat(
+                        formatId = "gif:convert",
+                        label = "Save as GIF (.gif)",
+                        ext = "gif",
+                        fileSizeApprox = plan.estimatedBytes,
+                        kind = com.lonerxone.siphon.data.engine.model.MediaKind.GIF,
+                        previewUrl = url,
+                        sourceUrl = url,
+                        isMp4Gif = true,
+                        hasAudio = false,
+                        estimatedGifBytes = plan.estimatedBytes
+                    )
+                )
+            } else {
+                val label = when (kind) {
+                    com.lonerxone.siphon.data.engine.model.MediaKind.GIF -> "GIF ($ext)"
+                    com.lonerxone.siphon.data.engine.model.MediaKind.IMAGE -> "Image ($ext)"
+                    com.lonerxone.siphon.data.engine.model.MediaKind.VIDEO -> "Video ($ext)"
+                    com.lonerxone.siphon.data.engine.model.MediaKind.AUDIO -> "Audio ($ext)"
+                    com.lonerxone.siphon.data.engine.model.MediaKind.FILE -> "File ($ext)"
+                }
+                listOf(
+                    MediaFormat(
+                        formatId = "direct",
+                        label = label,
+                        ext = ext,
+                        fileSizeApprox = if (contentLength > 0L) contentLength else 0L,
+                        isAudioOnly = kind == com.lonerxone.siphon.data.engine.model.MediaKind.AUDIO,
+                        kind = kind,
+                        previewUrl = if (kind == com.lonerxone.siphon.data.engine.model.MediaKind.IMAGE || kind == com.lonerxone.siphon.data.engine.model.MediaKind.GIF) url else null,
+                        sourceUrl = url,
+                        hasAudio = kind == com.lonerxone.siphon.data.engine.model.MediaKind.VIDEO || kind == com.lonerxone.siphon.data.engine.model.MediaKind.AUDIO
+                    )
+                )
+            }
 
             val metadata = MediaMetadata(
                 url = url,
                 title = filename,
-                thumbnailUrl = if (kind == "IMAGE") url else null,
+                thumbnailUrl = if (kind == com.lonerxone.siphon.data.engine.model.MediaKind.IMAGE || kind == com.lonerxone.siphon.data.engine.model.MediaKind.GIF) url else null,
                 durationSeconds = 0L,
                 site = extractDomain(url),
-                formats = listOf(format),
-                isDirectFile = true
+                formats = formats,
+                isDirectFile = true,
+                hasAudio = formats.any { it.hasAudio }
             )
             if (metadataCache.size > 100) metadataCache.clear()
             metadataCache[url] = Pair(System.currentTimeMillis(), metadata)
@@ -92,7 +137,8 @@ class Aria2cEngine @Inject constructor(
     private class DirectProbe(
         val contentLength: Long,
         val contentType: String,
-        val disposition: String?
+        val disposition: String?,
+        val headerBytes: ByteArray? = null
     )
 
     private fun buildProbeRequest(url: String, head: Boolean): Request {
@@ -112,22 +158,38 @@ class Aria2cEngine @Inject constructor(
         if (head) {
             builder.head()
         } else {
-            builder.header("Range", "bytes=0-0")
+            builder.header("Range", "bytes=0-63")
         }
         return builder.build()
     }
 
-    /** Reuses HttpDownloader's HTTP/2 pooled client so inspecting warms the connection for downloading. */
+    /** Reuses HttpDownloader's HTTP/2 pooled client and sniffs the first 64 bytes when needed. */
     private fun probeDirect(url: String): DirectProbe {
+        var headLen = -1L
+        var headType = ""
+        var headDisp: String? = null
+        var headOk = false
+
         HttpDownloader.sharedClient.newCall(buildProbeRequest(url, head = true)).execute().use { resp ->
             if (resp.isSuccessful) {
-                val len = resp.header("Content-Length")?.toLongOrNull() ?: -1L
-                val type = (resp.header("Content-Type") ?: "").substringBefore(";").trim().lowercase()
-                return DirectProbe(len, type, resp.header("Content-Disposition"))
+                headOk = true
+                headLen = resp.header("Content-Length")?.toLongOrNull() ?: -1L
+                headType = (resp.header("Content-Type") ?: "").substringBefore(";").trim().lowercase()
+                headDisp = resp.header("Content-Disposition")
             }
         }
+
+        // If HEAD already returned a clear non-octet-stream media MIME, we can still sniff magic bytes
+        // when the MIME is generic/missing or the URL has no clear extension.
+        val needsSniff = !headOk || headType.isBlank() || headType == "application/octet-stream" ||
+            headType == "binary/octet-stream"
+        if (!needsSniff) {
+            return DirectProbe(headLen, headType, headDisp, null)
+        }
+
         HttpDownloader.sharedClient.newCall(buildProbeRequest(url, head = false)).execute().use { resp ->
             if (!resp.isSuccessful && resp.code != 206) {
+                if (headOk) return DirectProbe(headLen, headType, headDisp, null)
                 throw IOException("Server returned HTTP ${resp.code}")
             }
             val rangeTotal = if (resp.code == 206) {
@@ -135,9 +197,26 @@ class Aria2cEngine @Inject constructor(
             } else {
                 -1L
             }
-            val len = if (rangeTotal > 0L) rangeTotal else (resp.header("Content-Length")?.toLongOrNull() ?: resp.body?.contentLength() ?: -1L)
+            val len = when {
+                rangeTotal > 0L -> rangeTotal
+                headLen > 0L -> headLen
+                else -> resp.header("Content-Length")?.toLongOrNull() ?: resp.body?.contentLength() ?: -1L
+            }
             val type = (resp.header("Content-Type") ?: "").substringBefore(";").trim().lowercase()
-            return DirectProbe(len, type, resp.header("Content-Disposition"))
+                .ifBlank { headType }
+            val disp = resp.header("Content-Disposition") ?: headDisp
+            val bytes = try {
+                val src = resp.body?.source()
+                if (src != null) {
+                    src.request(64L)
+                    val clone = src.buffer.clone()
+                    val count = minOf(clone.size, 64L).toInt()
+                    if (count > 0) clone.readByteArray(count.toLong()) else null
+                } else null
+            } catch (_: Exception) {
+                null
+            }
+            return DirectProbe(len, type, disp, bytes)
         }
     }
 
@@ -184,25 +263,48 @@ class Aria2cEngine @Inject constructor(
                 speedLimitKbps = request.speedLimitKbps
             )
 
+            val sniffed = MediaDetector.sniffFile(part)
             val finalName = withExtension(
                 baseNameFor(request.url, result.contentDisposition, request.customFileName),
-                result.contentType
+                sniffed?.mimeType ?: result.contentType,
+                sniffed?.ext
             )
             val finalFile = File(request.outputDir, finalName)
             if (finalFile.exists()) finalFile.delete()
             if (!part.renameTo(finalFile)) throw IOException("Could not finish the file")
 
+            // If the user chose "Save as GIF" for an MP4-backed GIF (X / Tenor / Giphy), convert via bundled FFmpeg
+            val outputFile = if (request.formatId == "gif:convert" && sniffed?.ext != "gif" && !finalFile.name.endsWith(".gif", true)) {
+                onProgress(
+                    DownloadProgress(
+                        progressPercent = 96.5f,
+                        bytesDownloaded = result.bytes,
+                        totalBytes = result.bytes,
+                        speedBps = 0L,
+                        etaSeconds = 0L
+                    )
+                )
+                val gifName = finalFile.name.substringBeforeLast('.') + ".gif"
+                val gifFile = File(request.outputDir, gifName)
+                val converted = GifConverter.convertMp4ToGif(context, finalFile, gifFile)
+                finalFile.delete()
+                converted
+            } else {
+                finalFile
+            }
+
+            val outBytes = outputFile.length().coerceAtLeast(result.bytes)
             onProgress(
                 DownloadProgress(
                     progressPercent = 96f,
-                    bytesDownloaded = result.bytes,
-                    totalBytes = result.bytes,
+                    bytesDownloaded = outBytes,
+                    totalBytes = outBytes,
                     speedBps = 0L,
                     etaSeconds = 0L
                 )
             )
 
-            Result.success(finalFile)
+            Result.success(outputFile)
         } catch (e: DownloadPausedException) {
             Result.failure(Exception("Download paused by user"))
         } catch (e: Exception) {
@@ -264,7 +366,12 @@ class Aria2cEngine @Inject constructor(
         return if (decoded.isNotBlank()) sanitize(decoded) else "download"
     }
 
-    private fun withExtension(name: String, contentType: String): String {
+    private fun withExtension(name: String, contentType: String, sniffedExt: String? = null): String {
+        if (!sniffedExt.isNullOrBlank()) {
+            val base = name.substringBeforeLast('.', name)
+            val currentExt = name.substringAfterLast('.', "").lowercase()
+            return if (currentExt == sniffedExt) name else "$base.$sniffedExt"
+        }
         val currentExt = name.substringAfterLast('.', "")
         val looksLikeExt = currentExt.length in 2..5 && currentExt.all { it.isLetterOrDigit() }
         if (looksLikeExt) return name
@@ -272,12 +379,13 @@ class Aria2cEngine @Inject constructor(
         return if (!ext.isNullOrBlank()) "$name.$ext" else if (name.contains('.')) name else "$name.bin"
     }
 
-    private fun kindOf(contentType: String, ext: String): String {
+    private fun kindOf(contentType: String, ext: String): com.lonerxone.siphon.data.engine.model.MediaKind {
         return when {
-            contentType.startsWith("image/") || ext in imageExts -> "IMAGE"
-            contentType.startsWith("video/") || ext in videoExts -> "VIDEO"
-            contentType.startsWith("audio/") || ext in audioExts -> "AUDIO"
-            else -> "FILE"
+            contentType == "image/gif" || ext == "gif" || ext == "apng" -> com.lonerxone.siphon.data.engine.model.MediaKind.GIF
+            contentType.startsWith("image/") || ext in imageExts -> com.lonerxone.siphon.data.engine.model.MediaKind.IMAGE
+            contentType.startsWith("video/") || ext in videoExts -> com.lonerxone.siphon.data.engine.model.MediaKind.VIDEO
+            contentType.startsWith("audio/") || ext in audioExts -> com.lonerxone.siphon.data.engine.model.MediaKind.AUDIO
+            else -> com.lonerxone.siphon.data.engine.model.MediaKind.FILE
         }
     }
 

@@ -103,9 +103,69 @@ class YtDlpEngine @Inject constructor(
             // Keep the info so the download step does not need to extract the page again
             saveInfoFile(url, jsonText)
 
-            val title = root.str("title").ifBlank { "Media Download" }
-            val thumbnail = root.str("thumbnail").ifBlank { null } ?: run {
-                val thumbs = root.optJSONArray("thumbnails")
+            // Handle multi-media posts (e.g. X post with multiple videos/GIFs when --no-playlist is omitted)
+            val entriesArr = root.optJSONArray("entries")
+            if (entriesArr != null && entriesArr.length() > 1) {
+                val multiFormats = mutableListOf<MediaFormat>()
+                var firstThumb: String? = null
+                for (i in 0 until entriesArr.length()) {
+                    val entry = entriesArr.optJSONObject(i) ?: continue
+                    val entryUrl = entry.str("url").ifBlank { bestDirectMp4Url(entry) }
+                    if (!entryUrl.startsWith("http")) continue
+                    val entryThumb = entry.str("thumbnail").ifBlank { null }
+                    if (firstThumb == null) firstThumb = entryThumb
+                    val isGif = isEntrySilentGif(entry, entryUrl)
+                    val w = entry.optInt("width", 0)
+                    val h = entry.optInt("height", 0)
+                    val fps = entry.optDouble("fps", 0.0).takeIf { !it.isNaN() } ?: 0.0
+                    val dur = entry.optDouble("duration", 0.0).takeIf { !it.isNaN() } ?: 0.0
+                    val plan = if (isGif) MediaDetector.planGifConversion(w, h, fps, dur) else null
+                    val ext = entry.str("ext").ifBlank { "mp4" }
+                    multiFormats.add(
+                        MediaFormat(
+                            formatId = if (isGif) "gifmp4:$entryUrl" else "vid:$entryUrl",
+                            label = if (isGif) "GIF ${i + 1}" else "Video ${i + 1}",
+                            ext = ext,
+                            fileSizeApprox = entry.optLong("filesize", entry.optLong("filesize_approx", 0L)),
+                            kind = if (isGif) com.lonerxone.siphon.data.engine.model.MediaKind.GIF else com.lonerxone.siphon.data.engine.model.MediaKind.VIDEO,
+                            previewUrl = if (isGif) entryUrl else entryThumb,
+                            sourceUrl = entryUrl,
+                            isMp4Gif = isGif,
+                            hasAudio = !isGif && entryHasAudio(entry),
+                            estimatedGifBytes = plan?.estimatedBytes ?: 0L,
+                            width = w,
+                            height = h,
+                            fps = fps,
+                            durationSeconds = dur
+                        )
+                    )
+                }
+                if (multiFormats.isNotEmpty()) {
+                    val title = root.str("title").ifBlank { "Media Download" }
+                    return@withContext Result.success(
+                        MediaMetadata(
+                            url = url,
+                            title = title,
+                            thumbnailUrl = firstThumb,
+                            durationSeconds = 0L,
+                            site = siteName,
+                            formats = multiFormats,
+                            hasAudio = multiFormats.any { it.hasAudio }
+                        )
+                    )
+                }
+            }
+
+            // Unwrap single-element playlist entry if present
+            val target = if (entriesArr != null && entriesArr.length() == 1) {
+                entriesArr.optJSONObject(0) ?: root
+            } else {
+                root
+            }
+
+            val title = target.str("title").ifBlank { root.str("title").ifBlank { "Media Download" } }
+            val thumbnail = target.str("thumbnail").ifBlank { null } ?: run {
+                val thumbs = target.optJSONArray("thumbnails")
                 var picked: String? = null
                 if (thumbs != null) {
                     for (i in thumbs.length() - 1 downTo 0) {
@@ -118,36 +178,47 @@ class YtDlpEngine @Inject constructor(
                 }
                 picked
             }
-            val durationRaw = root.optDouble("duration", 0.0)
+            val durationRaw = target.optDouble("duration", 0.0)
             val duration = if (durationRaw.isNaN()) 0L else durationRaw.toLong()
-            val rootExt = root.str("ext").ifBlank { "mp4" }
-            val rootExact = root.optLong("filesize", 0L)
-            val rootSize = if (rootExact > 0L) rootExact else root.optLong("filesize_approx", 0L)
+            val rootExt = target.str("ext").ifBlank { "mp4" }
+            val rootExact = target.optLong("filesize", 0L)
+            val rootSize = if (rootExact > 0L) rootExact else target.optLong("filesize_approx", 0L)
 
-            val formats = buildFormatOptions(root, duration).ifEmpty {
-                val estAudio = if (duration > 0L) duration * 16_000L else 0L
-                listOf(
+            val formats = buildFormatOptions(target, duration).ifEmpty {
+                val hasAudio = entryHasAudio(target)
+                val fallbackList = mutableListOf(
                     MediaFormat(
                         formatId = "bv*+ba/b",
-                        label = "Best quality (with audio)",
+                        label = if (hasAudio) "Best quality (with audio)" else "Best quality",
                         ext = rootExt,
-                        fileSizeApprox = rootSize
-                    ),
-                    MediaFormat(
-                        formatId = "audio:mp3",
-                        label = "Audio only (MP3)",
-                        ext = "mp3",
-                        fileSizeApprox = estAudio,
-                        isAudioOnly = true
-                    ),
-                    MediaFormat(
-                        formatId = "audio:m4a",
-                        label = "Audio only (M4A)",
-                        ext = "m4a",
-                        fileSizeApprox = estAudio,
-                        isAudioOnly = true
+                        fileSizeApprox = rootSize,
+                        hasAudio = hasAudio
                     )
                 )
+                if (hasAudio) {
+                    val estAudio = if (duration > 0L) duration * 16_000L else 0L
+                    fallbackList.add(
+                        MediaFormat(
+                            formatId = "audio:mp3",
+                            label = "Audio only (MP3)",
+                            ext = "mp3",
+                            fileSizeApprox = estAudio,
+                            isAudioOnly = true,
+                            kind = com.lonerxone.siphon.data.engine.model.MediaKind.AUDIO
+                        )
+                    )
+                    fallbackList.add(
+                        MediaFormat(
+                            formatId = "audio:m4a",
+                            label = "Audio only (M4A)",
+                            ext = "m4a",
+                            fileSizeApprox = estAudio,
+                            isAudioOnly = true,
+                            kind = com.lonerxone.siphon.data.engine.model.MediaKind.AUDIO
+                        )
+                    )
+                }
+                fallbackList
             }
 
             Result.success(
@@ -157,7 +228,8 @@ class YtDlpEngine @Inject constructor(
                     thumbnailUrl = thumbnail,
                     durationSeconds = duration,
                     site = siteName,
-                    formats = formats
+                    formats = formats,
+                    hasAudio = formats.any { it.hasAudio }
                 )
             )
         } catch (e: Exception) {
@@ -168,10 +240,19 @@ class YtDlpEngine @Inject constructor(
     private fun runInfo(url: String): String {
         val request = YoutubeDLRequest(url).apply {
             addOption("--dump-single-json")
-            addOption("--no-playlist")
+            // Omit --no-playlist ONLY for multi-media social posts so YouTube playlists never download everything
+            if (!MediaDetector.isMultiMediaPostUrl(url)) {
+                addOption("--no-playlist")
+            }
             addOption("--no-warnings")
             addOption("--socket-timeout", "15")
             addOption("--force-ipv4")
+            // Use local on-device browser cookies ONLY for X/Twitter (never sent to third parties)
+            if (MediaDetector.isXHost(url)) {
+                BrowserCookieExporter.exportXCookies(context)?.let { cookieFile ->
+                    addOption("--cookies", cookieFile.absolutePath)
+                }
+            }
             if (isYoutube(url)) {
                 addOption("--extractor-args", "youtube:skip=translated_subs")
             }
@@ -379,6 +460,55 @@ class YtDlpEngine @Inject constructor(
                 !f.id.startsWith("hls", ignoreCase = true)
         }
 
+        val bestMp4Url = bestDirectMp4Url(root)
+        val isSilentGif = isEntrySilentGif(root, bestMp4Url)
+
+        // X GIF (silent looping MP4): offer Save as MP4 vs Save as GIF, with NO Audio-only options
+        if (isSilentGif && videos.isNotEmpty()) {
+            val bestVid = videos.maxByOrNull { it.bitrate } ?: videos.first()
+            val w = root.optInt("width", 0)
+            val h = root.optInt("height", 0)
+            val fps = root.optDouble("fps", 0.0).takeIf { !it.isNaN() } ?: 0.0
+            val dur = root.optDouble("duration", durationSeconds.toDouble()).takeIf { !it.isNaN() } ?: durationSeconds.toDouble()
+            val plan = MediaDetector.planGifConversion(w, h, fps, dur)
+            return listOf(
+                MediaFormat(
+                    formatId = bestVid.id,
+                    label = "Save as MP4 (Original)",
+                    ext = "mp4",
+                    fileSizeApprox = bestVid.size,
+                    kind = com.lonerxone.siphon.data.engine.model.MediaKind.GIF,
+                    previewUrl = bestMp4Url.ifBlank { null },
+                    sourceUrl = bestMp4Url.ifBlank { null },
+                    isMp4Gif = true,
+                    hasAudio = false,
+                    width = w,
+                    height = h,
+                    fps = fps,
+                    durationSeconds = dur
+                ),
+                MediaFormat(
+                    formatId = "gif:convert",
+                    label = "Save as GIF (.gif)",
+                    ext = "gif",
+                    fileSizeApprox = plan.estimatedBytes,
+                    kind = com.lonerxone.siphon.data.engine.model.MediaKind.GIF,
+                    previewUrl = bestMp4Url.ifBlank { null },
+                    sourceUrl = bestMp4Url.ifBlank { null },
+                    isMp4Gif = true,
+                    hasAudio = false,
+                    estimatedGifBytes = plan.estimatedBytes,
+                    width = w,
+                    height = h,
+                    fps = fps,
+                    durationSeconds = dur
+                )
+            )
+        }
+
+        val hasAnyAudioTrack = bestAudio != null ||
+            videos.any { it.hasConfirmedAudio || (it.acodec != "none" && isProgressiveMuxed(it)) }
+
         val standard = listOf(2160, 1440, 1080, 720, 480, 360, 240)
         fun bucketOf(side: Int): Int = standard.firstOrNull { side >= it * 0.9 } ?: 240
         val groups = videos.groupBy { bucketOf(it.shortSide) }
@@ -412,72 +542,143 @@ class YtDlpEngine @Inject constructor(
                     label = bucketLabel(bucket),
                     ext = if (!muxed && audio != null) "mp4" else best.ext.ifBlank { "mp4" },
                     fileSizeApprox = totalSize,
-                    resolution = "${bucket}p"
+                    resolution = "${bucket}p",
+                    kind = com.lonerxone.siphon.data.engine.model.MediaKind.VIDEO,
+                    hasAudio = hasAnyAudioTrack
                 )
             )
         }
 
-        // Offer animated GIF conversion for short clips (<= 30s) and X/Twitter GIF videos
-        val isShortOrSilentGif = (durationSeconds in 1L..30L) ||
-            (options.isNotEmpty() && audios.isEmpty() && videos.any { it.id.contains("gif", ignoreCase = true) || root.str("webpage_url").contains("x.com") || root.str("webpage_url").contains("twitter.com") })
-        if (options.isNotEmpty() && isShortOrSilentGif) {
+        // Offer animated GIF conversion for short clips (<= 30s)
+        if (options.isNotEmpty() && durationSeconds in 1L..30L) {
+            val w = root.optInt("width", 0)
+            val h = root.optInt("height", 0)
+            val fps = root.optDouble("fps", 0.0).takeIf { !it.isNaN() } ?: 0.0
+            val plan = MediaDetector.planGifConversion(w, h, fps, durationSeconds.toDouble())
             options.add(
                 MediaFormat(
                     formatId = "gif:convert",
-                    label = "Animated GIF",
+                    label = "Save as GIF (.gif)",
                     ext = "gif",
-                    fileSizeApprox = 0L
+                    fileSizeApprox = plan.estimatedBytes,
+                    kind = com.lonerxone.siphon.data.engine.model.MediaKind.GIF,
+                    isMp4Gif = true,
+                    hasAudio = false,
+                    estimatedGifBytes = plan.estimatedBytes,
+                    width = w,
+                    height = h,
+                    fps = fps,
+                    durationSeconds = durationSeconds.toDouble()
                 )
             )
         }
 
-        // Always provide Audio-only options for any media item (even on X / TikTok / Instagram where audio is muxed)
-        val audioChoice = bestAudio
-        if (audioChoice != null) {
-            val audioExt = audioChoice.ext.ifBlank { "m4a" }
-            options.add(
-                MediaFormat(
-                    formatId = audioChoice.id,
-                    label = "Audio only (Original)",
-                    ext = audioExt,
-                    fileSizeApprox = audioChoice.size,
-                    isAudioOnly = true
+        // Hide "Audio only" for GIFs and any media with no audio track
+        if (hasAnyAudioTrack) {
+            val audioChoice = bestAudio
+            if (audioChoice != null) {
+                val audioExt = audioChoice.ext.ifBlank { "m4a" }
+                options.add(
+                    MediaFormat(
+                        formatId = audioChoice.id,
+                        label = "Audio only (Original)",
+                        ext = audioExt,
+                        fileSizeApprox = audioChoice.size,
+                        isAudioOnly = true,
+                        kind = com.lonerxone.siphon.data.engine.model.MediaKind.AUDIO,
+                        hasAudio = true
+                    )
                 )
-            )
-            if (!audioExt.equals("mp3", ignoreCase = true)) {
+                if (!audioExt.equals("mp3", ignoreCase = true)) {
+                    options.add(
+                        MediaFormat(
+                            formatId = "audio:mp3",
+                            label = "Audio only (MP3)",
+                            ext = "mp3",
+                            fileSizeApprox = audioChoice.size,
+                            isAudioOnly = true,
+                            kind = com.lonerxone.siphon.data.engine.model.MediaKind.AUDIO,
+                            hasAudio = true
+                        )
+                    )
+                }
+            } else if (options.isNotEmpty()) {
+                val estAudioBytes = if (durationSeconds > 0L) durationSeconds * 16_000L else 0L
                 options.add(
                     MediaFormat(
                         formatId = "audio:mp3",
                         label = "Audio only (MP3)",
                         ext = "mp3",
-                        fileSizeApprox = audioChoice.size,
-                        isAudioOnly = true
+                        fileSizeApprox = estAudioBytes,
+                        isAudioOnly = true,
+                        kind = com.lonerxone.siphon.data.engine.model.MediaKind.AUDIO,
+                        hasAudio = true
+                    )
+                )
+                options.add(
+                    MediaFormat(
+                        formatId = "audio:m4a",
+                        label = "Audio only (M4A)",
+                        ext = "m4a",
+                        fileSizeApprox = estAudioBytes,
+                        isAudioOnly = true,
+                        kind = com.lonerxone.siphon.data.engine.model.MediaKind.AUDIO,
+                        hasAudio = true
                     )
                 )
             }
-        } else if (options.isNotEmpty()) {
-            val estAudioBytes = if (durationSeconds > 0L) durationSeconds * 16_000L else 0L
-            options.add(
-                MediaFormat(
-                    formatId = "audio:mp3",
-                    label = "Audio only (MP3)",
-                    ext = "mp3",
-                    fileSizeApprox = estAudioBytes,
-                    isAudioOnly = true
-                )
-            )
-            options.add(
-                MediaFormat(
-                    formatId = "audio:m4a",
-                    label = "Audio only (M4A)",
-                    ext = "m4a",
-                    fileSizeApprox = estAudioBytes,
-                    isAudioOnly = true
-                )
-            )
         }
 
         return options
+    }
+
+    private fun bestDirectMp4Url(obj: JSONObject): String {
+        val direct = obj.str("url")
+        if (direct.startsWith("http") && direct.substringBefore("?").lowercase().endsWith(".mp4")) return direct
+        val arr = obj.optJSONArray("formats") ?: return direct
+        var best = ""
+        var bestBr = -1.0
+        for (i in 0 until arr.length()) {
+            val f = arr.optJSONObject(i) ?: continue
+            val u = f.str("url")
+            if (!u.startsWith("http")) continue
+            if (MediaDetector.isTweetGifVideoUrl(u)) return u
+            if (f.str("ext").equals("mp4", true)) {
+                val br = f.optDouble("tbr", 0.0).takeIf { !it.isNaN() } ?: 0.0
+                if (best.isBlank() || br >= bestBr) {
+                    bestBr = br
+                    best = u
+                }
+            }
+        }
+        return best.ifBlank { direct }
+    }
+
+    private fun isEntrySilentGif(obj: JSONObject, directUrl: String): Boolean {
+        if (MediaDetector.isTweetGifVideoUrl(directUrl)) return true
+        val arr = obj.optJSONArray("formats")
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                val f = arr.optJSONObject(i) ?: continue
+                if (MediaDetector.isTweetGifVideoUrl(f.str("url"))) return true
+            }
+        }
+        val ext = obj.str("ext").lowercase()
+        if (ext == "gif") return true
+        return false
+    }
+
+    private fun entryHasAudio(obj: JSONObject): Boolean {
+        if (isEntrySilentGif(obj, bestDirectMp4Url(obj))) return false
+        val arr = obj.optJSONArray("formats") ?: return !obj.str("acodec").equals("none", true)
+        var anyUnknown = false
+        for (i in 0 until arr.length()) {
+            val f = arr.optJSONObject(i) ?: continue
+            val ac = f.str("acodec").lowercase()
+            if (ac.isNotBlank() && ac != "none") return true
+            if (ac.isBlank()) anyUnknown = true
+        }
+        return anyUnknown
     }
 
     private fun bucketLabel(bucket: Int): String = when (bucket) {
@@ -784,7 +985,14 @@ class YtDlpEngine @Inject constructor(
             val outTemplate = File(request.outputDir, "%(title).100s [%(id)s].%(ext)s").absolutePath
             addOption("-o", outTemplate)
 
-            addOption("--no-playlist")
+            if (!MediaDetector.isMultiMediaPostUrl(request.url)) {
+                addOption("--no-playlist")
+            }
+            if (MediaDetector.isXHost(request.url)) {
+                BrowserCookieExporter.exportXCookies(context)?.let { cookieFile ->
+                    addOption("--cookies", cookieFile.absolutePath)
+                }
+            }
             addOption("-c")
             addOption("--retries", "10")
             addOption("--fragment-retries", "10")
@@ -813,9 +1021,9 @@ class YtDlpEngine @Inject constructor(
                     addOption("--audio-quality", "0")
                 }
                 "gif:convert" -> {
-                    addOption("-f", "bv*[height<=480]/b[height<=480]/best")
-                    addOption("--recode-video", "gif")
-                    addOption("--postprocessor-args", "VideoConvertor:-vf fps=15,scale=480:-1:flags=lanczos -loop 0")
+                    // Download best MP4 first, then convert with GifConverter (source FPS capped at 25, original size unless > 20 MB)
+                    addOption("-f", "bestvideo[ext=mp4]/best[ext=mp4]/best")
+                    addOption("--merge-output-format", "mp4")
                 }
                 else -> {
                     val formatArg = if (fid.contains("/")) fid else "$fid/bv*+ba/b"
@@ -986,8 +1194,26 @@ class YtDlpEngine @Inject constructor(
                 !file.name.endsWith(".aria2") &&
                 !intermediateFileRegex.containsMatchIn(file.name)
         }
-        return files?.maxByOrNull { it.lastModified() }
+        val downloaded = files?.maxByOrNull { it.lastModified() }
             ?: throw IllegalStateException("Download finished but the output file was not found")
+
+        if (isGifConvert && !downloaded.name.endsWith(".gif", ignoreCase = true)) {
+            onProgress(
+                DownloadProgress(
+                    progressPercent = 96.5f,
+                    bytesDownloaded = maxOf(lastDoneEmitted, downloaded.length()),
+                    totalBytes = maxOf(lastTotalEmitted, downloaded.length()),
+                    speedBps = 0L,
+                    etaSeconds = 0L
+                )
+            )
+            val gifFile = File(request.outputDir, downloaded.name.substringBeforeLast('.') + ".gif")
+            val converted = GifConverter.convertMp4ToGif(context, downloaded, gifFile)
+            downloaded.delete()
+            return converted
+        }
+
+        return downloaded
     }
 
     // ---------------------------------------------------------------- control
