@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.documentfile.provider.DocumentFile
+import com.lonerxone.siphon.data.engine.MediaDetector
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -123,9 +124,9 @@ class StorageManagerImpl @Inject constructor(
             treeDoc
         }
 
-        val mimeType = getMimeType(stagingFile.name)
-        val finalDoc = targetDir.createFile(mimeType, stagingFile.name)
-            ?: return@withContext Result.failure(IOException("Failed to create destination file in SAF: ${stagingFile.name}"))
+        val (resolvedName, mimeType) = resolveNameAndMime(stagingFile)
+        val finalDoc = targetDir.createFile(mimeType, resolvedName)
+            ?: return@withContext Result.failure(IOException("Failed to create destination file in SAF: $resolvedName"))
 
         val totalBytes = stagingFile.length()
         var copiedBytes = 0L
@@ -194,9 +195,10 @@ class StorageManagerImpl @Inject constructor(
             }
         }
 
+        val (resolvedName, mimeType) = resolveNameAndMime(stagingFile)
         val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, stagingFile.name)
-            put(MediaStore.MediaColumns.MIME_TYPE, getMimeType(stagingFile.name))
+            put(MediaStore.MediaColumns.DISPLAY_NAME, resolvedName)
+            put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
             put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
@@ -242,6 +244,29 @@ class StorageManagerImpl @Inject constructor(
             resolver.delete(uri, null, null)
             Result.failure(e)
         }
+    }
+
+    /**
+     * Sniffs the staging file's magic bytes so saved GIFs, videos, and images always
+     * receive the accurate file extension and MIME type for gallery playback.
+     */
+    private fun resolveNameAndMime(stagingFile: File): Pair<String, String> {
+        val originalName = stagingFile.name
+        val currentExt = originalName.substringAfterLast('.', "").lowercase()
+        val sniffed = MediaDetector.sniffFile(stagingFile)
+        if (sniffed != null) {
+            val base = if (originalName.contains('.')) originalName.substringBeforeLast('.') else originalName
+            val finalExt = when {
+                sniffed.ext == "gif" -> "gif"
+                currentExt in setOf("mp4", "m4v", "mov") && sniffed.ext == "mp4" -> currentExt
+                currentExt in setOf("jpg", "jpeg") && sniffed.ext == "jpg" -> currentExt
+                currentExt == sniffed.ext -> currentExt
+                else -> sniffed.ext
+            }
+            val finalName = "$base.$finalExt"
+            return finalName to sniffed.mimeType
+        }
+        return originalName to getMimeType(originalName)
     }
 
     private fun getMimeType(fileName: String): String {

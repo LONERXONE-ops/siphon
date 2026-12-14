@@ -78,6 +78,26 @@ class DownloadRepositoryImpl @Inject constructor(
 
     override suspend fun fetchMetadata(url: String): Result<MediaMetadata> {
         val cleanUrl = extractUrlOrRaw(url)
+
+        // X / Twitter status posts: inspect via PageMediaFinder first so GIFs (animated_gif) and
+        // multi-media tweets (GIF + images + videos) are returned with exact types in ~0.3s.
+        // If it's a single normal video, let yt-dlp provide resolution options (with PageMediaFinder as backup).
+        // If PageMediaFinder fails (e.g. login-gated/age-restricted), try yt-dlp with local browser cookies.
+        if (com.lonerxone.siphon.data.engine.MediaDetector.isXStatusUrl(cleanUrl)) {
+            val xFast = pageMediaFinder.find(cleanUrl)
+            val meta = xFast.getOrNull()
+            if (meta != null) {
+                val isSingleNormalVideo = meta.formats.size == 1 &&
+                    meta.formats[0].kind == com.lonerxone.siphon.data.engine.model.MediaKind.VIDEO &&
+                    !meta.formats[0].isMp4Gif
+                if (!isSingleNormalVideo) return xFast
+                val ytdlp = engineRouter.selectEngine(cleanUrl).fetchMetadata(cleanUrl)
+                return if (ytdlp.isSuccess) ytdlp else xFast
+            }
+            val ytdlp = engineRouter.selectEngine(cleanUrl).fetchMetadata(cleanUrl)
+            return if (ytdlp.isSuccess) ytdlp else xFast
+        }
+
         // Fast-path GIF / image / gallery sites (Tenor, Giphy, Imgur, Pinterest, .gifv) directly via PageMediaFinder (~0.3s)
         if (pageMediaFinder.shouldPreferPageFinder(cleanUrl)) {
             val fast = pageMediaFinder.find(cleanUrl)
@@ -88,7 +108,7 @@ class DownloadRepositoryImpl @Inject constructor(
         val primary = engine.fetchMetadata(cleanUrl)
         if (primary.isSuccess) return primary
 
-        // The engine could not read the link: scan the page (X/Twitter mirrors, Reddit JSON, HTML/OG/GIFs)
+        // The engine could not read the link: scan the page (Reddit JSON, HTML/OG/GIFs)
         val fallback = pageMediaFinder.find(cleanUrl)
         return if (fallback.isSuccess) fallback else primary
     }
