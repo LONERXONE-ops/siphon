@@ -68,8 +68,8 @@ class BrowserTab(
         val key = url.substringBefore("?")
         if (found.any { it.url.substringBefore("?") == key }) return
 
-        val posterFlag = isPoster || MediaDetector.isXPosterUrl(url)
-        val mp4GifFlag = isMp4Gif || MediaDetector.isXVideoGifUrl(url)
+        val posterFlag = isPoster || MediaDetector.isTwitterVideoPosterUrl(url)
+        val mp4GifFlag = isMp4Gif || MediaDetector.isTweetGifVideoUrl(url)
         val normalizedKind = when {
             mp4GifFlag -> "GIF"
             posterFlag -> "IMAGE"
