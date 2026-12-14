@@ -216,10 +216,10 @@ class MediaDetectorTest {
         val redditGif = MediaDetector.classifyUrl("https://i.redd.it/abcdef12345.gif")
         assertThat(redditGif?.kind).isEqualTo(MediaKind.GIF)
 
-        // Extensionless URL whose HTTP MIME type is image/gif
+        // Extensionless URL whose HTTP Content-Type is image/gif
         val mimeGif = MediaDetector.classifyUrl(
             url = "https://cdn.example.com/media/987654321",
-            mimeType = "image/gif"
+            contentType = "image/gif"
         )
         assertThat(mimeGif?.kind).isEqualTo(MediaKind.GIF)
         assertThat(mimeGif?.ext).isEqualTo("gif")
